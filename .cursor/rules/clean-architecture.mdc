@@ -1,0 +1,108 @@
+---
+description: Portable Clean/Hexagonal/SOLID defaults; microservice vs modular monolith; project ARCHITECTURE.md overrides
+alwaysApply: true
+---
+
+# Clean / Hexagonal architecture (portable)
+
+## Override
+
+If the repo has `ARCHITECTURE.md` (or architecture docs it links), **that wins** for folder names, module map, shared-kernel shape, and exceptions. Use this rule only where the project is silent.
+
+## Microservice vs modular monolith
+
+### Microservice (one deployable = one bounded context)
+
+Use a **single hexagon** — **do not** introduce `src/modules/{name}/`.
+
+```text
+domain/
+application/
+  ports/
+  useCases/{useCaseName}/
+    {UseCase}UseCase.ts
+    index.ts
+    types/
+    infrastructure/
+      controllers/
+      presenters/
+infrastructure/          # persistence, http route wiring, socket, config, vendors
+shared/                  # optional cross-cutting helpers
+composition.ts / main.ts
+```
+
+- **Do** use vertical slices per use case (`types/`, `infrastructure/controllers/`, `infrastructure/presenters/`) so delivery stays SRP even when the BC is small.
+- Request flow: controller → use case → presenter.
+- Use cases depend on **ports**; concrete DB/HTTP/socket live under `infrastructure/`; wire at the composition root.
+- “Adapter” is the *role* of an infrastructure implementation; the **folder name** is `infrastructure/` (not a parallel `adapters/` tree).
+
+### Modular monolith (one deployable, multiple aggregates/areas)
+
+Prefer `src/modules/{name}/` — one module per aggregate/area. Each module is its own hexagon with the same vertical-slice use-case shape. `create{Name}Module()` returns **`router` + every use case** that module owns. Cross-module: inject sibling modules/use cases at the composition root — no deep imports into another module’s slices.
+
+```text
+features  →  platform/kernel     allowed
+platform  →  features            forbidden
+feature A →  feature B           forbidden (except via composition DI)
+```
+
+Only **composition roots** assemble modules + platform.
+
+## Default layout (when project is silent)
+
+```text
+domain/            # entities, value types, enums, domain errors — pure (not ports)
+application/
+  ports/           # interfaces the app needs (repos, gateways, publishers, verifiers)
+  useCases/        # vertical slices (see microservice layout above)
+  services/        # optional multi-step app logic (e.g. workers)
+infrastructure/    # DB, HTTP clients, vendors, files, route wiring
+shared/
+composition / main
+```
+
+Domain holds entities, value types, enums, and domain errors only — **not** repository or outbound ports. Those live under `application/ports/` (or the module-local equivalent in a modular monolith).
+
+Optional shared `platform/` or kernel: cross-cutting tech + truly shared contracts only.
+
+## Dependency rule (inward)
+
+- `domain` → nothing outer
+- `application` → `domain` + ports (not concrete infrastructure)
+- `infrastructure` → application ports + domain
+- composition → application + infrastructure (construction only)
+
+```ts
+// ✅ use case depends on a port
+class ListItems {
+  constructor(private readonly repo: IItemRepository) {}
+  execute(input: ListItemsInput) { /* ... */ }
+}
+
+// ❌ use case imports Sequelize / Express / vendor SDK
+import { ItemModel } from '../../infrastructure/persistence/ItemModel';
+```
+
+## SOLID defaults
+
+- **SRP**: one use case ≈ one action; one infrastructure adapter ≈ one tech/vendor
+- **OCP**: new integration = new infrastructure adapter + register in composition; avoid editing unrelated features
+- **ISP**: small focused ports (`IItemRepository`, not a god interface)
+- **DIP**: application code depends on ports; composition binds implementations
+
+## Naming (when project does not specify)
+
+- Ports: `I` + role (`IItemRepository`) or `{Role}Repo`
+- Infrastructure adapters: tech/vendor + role (`MongoItemRepo`, `StripeBillingAdapter`)
+- Use cases: verb + noun class with `execute(...)`
+- Composition: `compose{Service}` / `create{Name}Module`
+
+## Do not
+
+- Put feature business rules in composition roots or shared platform
+- Share code between modular-monolith features by importing each other — extract to kernel/platform or keep a tiny pure duplicate
+- Let presentation/controllers depend on concrete persistence when a port would do
+- Use `src/modules/` inside a single-purpose microservice
+- Keep a top-level `adapters/` folder — use `infrastructure/` instead
+- Put ports (repositories, gateways, publishers, verifiers) under `domain/` — only under `application/ports/` (or the module-local equivalent in a modular monolith)
+- Create `domain/repositories/`

@@ -1,0 +1,30 @@
+{
+  "name": "@auction-market/items-core",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch --preserveWatchOutput",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "mongoose": "^9.10.2",
+    "redis": "^5.12.5",
+    "stream-json": "^1.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@types/stream-json": "^1.7.8",
+    "typescript": "~6.0.2",
+    "vitest": "^3.2.4"
+  }
+}

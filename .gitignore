@@ -1,0 +1,55 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+**/dist/
+coverage/
+dist-ssr/
+*.tsbuildinfo
+
+# Env (keep committed examples)
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Secrets / JWT keys (keep keys/.gitkeep)
+*.pem
+keys/*.pem
+keys/**/*.pem
+!keys/.gitkeep
+
+# Uploads / local data
+uploads/
+**/uploads/
+*.log
+logs/
+
+# Auction dump JSON (keep local only — do not publish)
+docs/**/*.json
+*.local.json
+
+# Internal design notes (may contain third-party game framing)
+auction-market-dashboard-design-plan.md
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.sw?
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+
+# Cursor (keep committed workspace rules)
+.cursor/*
+!.cursor/rules/
+!.cursor/rules/**
+
+# Docker / local overrides
+docker-compose.override.yml

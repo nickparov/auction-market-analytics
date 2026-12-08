@@ -1,0 +1,16 @@
+FROM node:22-alpine
+WORKDIR /app
+
+COPY package.json ./
+COPY packages/items-core/package.json ./packages/items-core/
+COPY services/items-worker/package.json ./services/items-worker/
+
+RUN npm install -w @auction-market/items-core -w items-worker
+
+COPY packages/items-core ./packages/items-core
+COPY services/items-worker ./services/items-worker
+
+RUN npm run build -w @auction-market/items-core
+
+RUN mkdir -p /data/uploads
+CMD ["sh", "-c", "npm run build -w @auction-market/items-core && npx concurrently -k \"npm run dev -w @auction-market/items-core\" \"npm run dev -w items-worker\""]

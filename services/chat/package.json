@@ -1,0 +1,25 @@
+{
+  "name": "chat",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc",
+    "start": "node dist/main.js",
+    "seed": "tsx src/scripts/seed/seedMongo.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.4",
+    "jose": "^6.1.0",
+    "mongoose": "^9.10.2",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "tsx": "^4.20.5",
+    "typescript": "~6.0.2",
+    "vitest": "^3.2.4"
+  }
+}

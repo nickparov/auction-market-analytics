@@ -1,0 +1,33 @@
+{
+  "name": "auth",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc",
+    "start": "node dist/main.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^18.0.4",
+    "express": "^5.1.0",
+    "google-auth-library": "^10.3.0",
+    "jose": "^6.1.0",
+    "mongoose": "^9.10.2"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.9",
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.13.3",
+    "tsx": "^4.20.5",
+    "typescript": "~6.0.2",
+    "vitest": "^3.2.4"
+  },
+  "overrides": {
+    "mongodb": {
+      "gcp-metadata": "7.0.1"
+    }
+  }
+}

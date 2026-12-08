@@ -1,0 +1,18 @@
+{
+  "name": "auction-market-analytics",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "services/items",
+    "services/items-worker"
+  ],
+  "scripts": {
+    "docker:prod": "docker compose -f docker-compose.prod.yml up --build",
+    "docker:prod:down": "docker compose -f docker-compose.prod.yml down",
+    "docker:dev": "docker compose -f docker-compose.dev.yml up --build",
+    "docker:dev:down": "docker compose -f docker-compose.dev.yml down"
+  },
+  "dependencies": {
+    "amqplib": "^2.4.3"
+  }
+}
