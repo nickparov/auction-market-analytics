@@ -1,7 +1,17 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY . .
+
+COPY package.json ./
+COPY packages/auth-tools/package.json ./packages/auth-tools/
+COPY services/chat/package.json ./services/chat/
+
+RUN npm install -w @auction-market/auth-tools -w chat
+
+COPY packages/auth-tools ./packages/auth-tools
+COPY services/chat ./services/chat
+
+RUN npm run build -w @auction-market/auth-tools
+
 EXPOSE 3000
-CMD ["npm", "run", "dev"]
+# Reinstall on boot so the persistent node_modules volume picks up new workspace packages.
+CMD ["sh", "-c", "npm install -w @auction-market/auth-tools -w chat && npm run build -w @auction-market/auth-tools && npx concurrently -k \"npm run dev -w @auction-market/auth-tools\" \"npm run dev -w chat\""]

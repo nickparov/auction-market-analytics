@@ -3,8 +3,12 @@ import { Server } from 'socket.io'
 import type { ChatUseCases } from '../../application/useCases/ChatUseCases.js'
 import { registerListeners } from '../socket/registerListeners.js'
 import { userRoomId } from '../socket/rooms/userRoom.js'
-import type { AccessTokenVerifier } from '../auth/AccessTokenVerifier.js'
-import { readAccessTokenFromHandshake } from '../auth/parseCookieHeader.js'
+import {
+  applySocketAuth,
+  type AccessTokenVerifier,
+  type AuthCookieWriter,
+  type AuthRefreshClient,
+} from '@auction-market/auth-tools'
 
 export type SocketIoServerBundle = {
   httpServer: ReturnType<typeof createServer>
@@ -13,12 +17,14 @@ export type SocketIoServerBundle = {
 
 export type SocketIoServerDependencies = {
   chatUseCases: ChatUseCases
-  accessTokenVerifier: AccessTokenVerifier
+  verifier: AccessTokenVerifier
+  refreshClient: AuthRefreshClient
+  cookieWriter: AuthCookieWriter
   socketPath: string
 }
 
 /**
- * HTTP server + Socket.IO with JWT cookie handshake auth and user rooms.
+ * HTTP server + Socket.IO with JWT cookie handshake auth (and access refresh) and user rooms.
  */
 export function createSocketIoServer(
   dependencies: SocketIoServerDependencies,
@@ -38,22 +44,10 @@ export function createSocketIoServer(
     },
   })
 
-  io.use(async (socket, next) => {
-    try {
-      const cookieHeader = socket.request.headers.cookie
-      const accessToken = readAccessTokenFromHandshake(cookieHeader)
-      if (!accessToken) {
-        next(new Error('Unauthorized'))
-        return
-      }
-
-      const claims = await dependencies.accessTokenVerifier.verify(accessToken)
-      socket.data.userId = claims.userId
-      socket.data.sessionId = claims.sessionId
-      next()
-    } catch {
-      next(new Error('Unauthorized'))
-    }
+  applySocketAuth(io, {
+    verifier: dependencies.verifier,
+    refreshClient: dependencies.refreshClient,
+    cookieWriter: dependencies.cookieWriter,
   })
 
   io.on('connection', (socket) => {

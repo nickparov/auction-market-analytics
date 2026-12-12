@@ -42,7 +42,7 @@ import {
   UploadBatchPresenter,
   UploadBatchUseCase,
 } from '../../application/useCases/uploadBatch/index.js'
-import type { AuthenticatedRequest } from './requireAuth.js'
+import type { AuthenticatedRequest } from '@auction-market/auth-tools'
 import { forwardError } from '../../shared/http/forwardError.js'
 import { ValidationError } from '../../shared/errors/ItemsErrors.js'
 

@@ -196,19 +196,21 @@ function EmptyState(props: { canRun: boolean; onRun: () => void }) {
         answers: typical price, outlook, supply, and possible flip opportunities. Nothing is
         invented — if data is thin, the report says so.
       </Typography>
-      <Button
-        variant="contained"
-        startIcon={<PlayArrowIcon />}
-        onClick={props.onRun}
-        disabled={!props.canRun}
-      >
-        Run market analytics
-      </Button>
-      {!props.canRun ? (
-        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1.5 }}>
-          Select a catalog item and a date range first.
-        </Typography>
-      ) : null}
+      <Stack spacing={1.5} sx={{ alignItems: 'center' }}>
+        <Button
+          variant="contained"
+          startIcon={<PlayArrowIcon />}
+          onClick={props.onRun}
+          disabled={!props.canRun}
+        >
+          Run market analytics
+        </Button>
+        {!props.canRun ? (
+          <Typography variant="caption" color="text.secondary">
+            Select a catalog item and a date range first.
+          </Typography>
+        ) : null}
+      </Stack>
     </Paper>
   )
 }

@@ -1,4 +1,7 @@
-import { readPublicKeyPem } from '../auth/AccessTokenVerifier.js'
+import {
+  readPublicKeyPem,
+  type CookieSameSite,
+} from '@auction-market/auth-tools'
 
 const DEFAULT_PORT = 3001
 const DEFAULT_DB = 'items'
@@ -7,6 +10,11 @@ const DEFAULT_UPLOAD_DIR = './uploads'
 const DEFAULT_SOCKET_PATH = '/ws/items/'
 const DEFAULT_ISSUER = 'auction-market-auth'
 const DEFAULT_AUDIENCE = 'auction-market-app'
+const DEFAULT_AUTH_BASE_URL = 'http://auth:3002'
+const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 900
+const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 2592000
+const DEFAULT_COOKIE_SAME_SITE: CookieSameSite = 'lax'
+const SAME_SITE_VALUES: readonly CookieSameSite[] = ['lax', 'strict', 'none']
 
 export type ItemsConfig = {
   port: number
@@ -23,6 +31,16 @@ export type ItemsConfig = {
     issuer: string
     audience: string
   }
+  auth: {
+    baseUrl: string
+    internalServiceSecret: string
+  }
+  cookies: {
+    secure: boolean
+    sameSite: CookieSameSite
+    accessTokenTtlSeconds: number
+    refreshTokenTtlSeconds: number
+  }
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ItemsConfig {
@@ -37,6 +55,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ItemsConfig {
   const redisUrl = env.REDIS_URL
   if (!redisUrl) {
     throw new Error('Missing required environment variable REDIS_URL')
+  }
+  const internalServiceSecret = env.INTERNAL_SERVICE_SECRET
+  if (!internalServiceSecret) {
+    throw new Error('Missing required environment variable INTERNAL_SERVICE_SECRET')
   }
 
   return {
@@ -54,5 +76,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ItemsConfig {
       issuer: env.JWT_ISSUER ?? DEFAULT_ISSUER,
       audience: env.JWT_AUDIENCE ?? DEFAULT_AUDIENCE,
     },
+    auth: {
+      baseUrl: env.AUTH_INTERNAL_URL ?? DEFAULT_AUTH_BASE_URL,
+      internalServiceSecret,
+    },
+    cookies: {
+      secure: (env.COOKIE_SECURE ?? 'false').toLowerCase() === 'true',
+      sameSite: readSameSite(env),
+      accessTokenTtlSeconds: Number(env.ACCESS_TOKEN_TTL_SECONDS ?? DEFAULT_ACCESS_TOKEN_TTL_SECONDS),
+      refreshTokenTtlSeconds: Number(env.REFRESH_TOKEN_TTL_SECONDS ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS),
+    },
   }
+}
+
+function readSameSite(env: NodeJS.ProcessEnv): CookieSameSite {
+  const rawValue = (env.COOKIE_SAME_SITE ?? DEFAULT_COOKIE_SAME_SITE).toLowerCase()
+  const sameSite = SAME_SITE_VALUES.find((candidate) => candidate === rawValue)
+  if (!sameSite) {
+    throw new Error(`COOKIE_SAME_SITE must be one of: ${SAME_SITE_VALUES.join(', ')}`)
+  }
+  return sameSite
 }

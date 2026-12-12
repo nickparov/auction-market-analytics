@@ -1,5 +1,5 @@
 import type { Request } from 'express'
-import type { AuthenticatedRequest } from '../../../../../infrastructure/http/requireAuth.js'
+import type { AuthenticatedRequest } from '@auction-market/auth-tools'
 import { readPathId } from '../../../../../shared/http/readPathId.js'
 import type { DeleteBatchInput } from '../../types/DeleteBatchInput.js'
 

@@ -7,6 +7,7 @@ import type {
   ReferenceCountDelta,
 } from '../../application/ports/AuctionItemRepo.js'
 import type { ObservationListCache } from '../../application/ports/ObservationListCache.js'
+import { isInMongoTransaction } from '../database/mongoTransactionContext.js'
 
 // Decorates AuctionItemRepo: caches listByCatalogItem and bumps catalog versions on writes.
 export class CachingAuctionItemRepo implements AuctionItemRepo {
@@ -27,8 +28,11 @@ export class CachingAuctionItemRepo implements AuctionItemRepo {
 
   async upsertByFingerprints(entries: AuctionUpsertEntry[]): Promise<AuctionUpsertResult[]> {
     const results = await this.inner.upsertByFingerprints(entries)
-    const catalogIds = [...new Set(entries.map((entry) => entry.catalogItemId))]
-    await this.cache.invalidateCatalogIds(catalogIds)
+    // Skip while a UnitOfWork txn is open; BatchProcessor invalidates after commit.
+    if (!isInMongoTransaction()) {
+      const catalogIds = [...new Set(entries.map((entry) => entry.catalogItemId))]
+      await this.cache.invalidateCatalogIds(catalogIds)
+    }
     return results
   }
 
@@ -48,7 +52,9 @@ export class CachingAuctionItemRepo implements AuctionItemRepo {
 
   async bulkDecrementReferenceCounts(entries: ReferenceCountDelta[]): Promise<string[]> {
     const catalogIds = await this.inner.bulkDecrementReferenceCounts(entries)
-    await this.cache.invalidateCatalogIds(catalogIds)
+    if (!isInMongoTransaction()) {
+      await this.cache.invalidateCatalogIds(catalogIds)
+    }
     return catalogIds
   }
 

@@ -1,11 +1,18 @@
 import { readFileSync } from 'node:fs'
-import { importSPKI, jwtVerify } from 'jose'
+import { errors, importSPKI, jwtVerify } from 'jose'
 
 const SIGNING_ALGORITHM = 'RS256'
 
 export type AccessTokenClaims = {
   userId: string
   sessionId: string
+}
+
+export class AccessTokenExpiredError extends Error {
+  constructor(message = 'Access token expired') {
+    super(message)
+    this.name = 'AccessTokenExpiredError'
+  }
 }
 
 export class AccessTokenVerifier {
@@ -20,22 +27,32 @@ export class AccessTokenVerifier {
     issuer: string
     audience: string
   }): Promise<AccessTokenVerifier> {
-    const publicKey = await importSPKI(options.publicKeyPem, SIGNING_ALGORITHM)
-    return new AccessTokenVerifier(publicKey, options.issuer, options.audience)
+    return new AccessTokenVerifier(
+      await importSPKI(options.publicKeyPem, SIGNING_ALGORITHM),
+      options.issuer,
+      options.audience,
+    )
   }
 
   async verify(token: string): Promise<AccessTokenClaims> {
-    const { payload } = await jwtVerify(token, this.publicKey, {
-      algorithms: [SIGNING_ALGORITHM],
-      issuer: this.issuer,
-      audience: this.audience,
-    })
+    try {
+      const { payload } = await jwtVerify(token, this.publicKey, {
+        algorithms: [SIGNING_ALGORITHM],
+        issuer: this.issuer,
+        audience: this.audience,
+      })
 
-    if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string') {
-      throw new Error('Invalid access token claims')
+      if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string') {
+        throw new Error('Invalid access token claims')
+      }
+
+      return { userId: payload.sub, sessionId: payload.sid }
+    } catch (error) {
+      if (error instanceof errors.JWTExpired) {
+        throw new AccessTokenExpiredError()
+      }
+      throw error
     }
-
-    return { userId: payload.sub, sessionId: payload.sid }
   }
 }
 
@@ -44,11 +61,9 @@ export function readPublicKeyPem(env: NodeJS.ProcessEnv = process.env): string {
   if (keyPath) {
     return readFileSync(keyPath, 'utf8')
   }
-
   const inlineKey = env.JWT_PUBLIC_KEY
   if (inlineKey) {
     return inlineKey.replace(/\\n/g, '\n')
   }
-
   throw new Error('Set either JWT_PUBLIC_KEY_PATH or JWT_PUBLIC_KEY')
 }

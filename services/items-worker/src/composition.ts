@@ -12,6 +12,7 @@ import {
   MongoBatchHistoryRepo,
   MongoBatchItemRepo,
   MongoCatalogItemRepo,
+  MongoUnitOfWork,
   RedisAnalyticsReportCache,
   RedisCatalogItemCache,
   RedisObservationListCache,
@@ -29,9 +30,10 @@ export async function composeItemsWorker(config: ItemsWorkerConfig): Promise<Ite
   await connectMongo(config.mongoUrl, config.mongoDbName)
   const redis = await connectRedis(config.redisUrl)
 
+  const catalogItemCache = new RedisCatalogItemCache(redis)
   const catalogItemRepo = new CachingCatalogItemRepo(
     new MongoCatalogItemRepo(),
-    new RedisCatalogItemCache(redis),
+    catalogItemCache,
   )
   const observationListCache = new RedisObservationListCache(redis)
   const auctionItemRepo = new CachingAuctionItemRepo(
@@ -41,6 +43,7 @@ export async function composeItemsWorker(config: ItemsWorkerConfig): Promise<Ite
   const batchHistoryRepo = new MongoBatchHistoryRepo()
   const batchClaimRepo = new MongoBatchClaimRepo()
   const batchItemRepo = new MongoBatchItemRepo()
+  const uow = new MongoUnitOfWork()
   const analyticsReportRepo = new CachingAnalyticsReportRepo(
     new MongoAnalyticsReportRepo(),
     new RedisAnalyticsReportCache(redis),
@@ -52,6 +55,9 @@ export async function composeItemsWorker(config: ItemsWorkerConfig): Promise<Ite
     batchItemRepo,
     catalogItemRepo,
     auctionItemRepo,
+    uow,
+    catalogItemCache,
+    observationListCache,
   )
   const analyticsReportProcessor = new AnalyticsReportProcessor(
     analyticsReportRepo,

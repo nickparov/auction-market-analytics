@@ -1,0 +1,458 @@
+---
+description: Engineering policies for LLM agents — planning, architecture, tools, prompts, retrieval, memory, security, evals, and deployment
+alwaysApply: true
+---
+
+# Agent Engineering Rules
+
+**Audience:** Cursor and other coding assistants developing LLM-powered applications in this repository.
+**Scope:** Agent planning, architecture, tools, prompts, retrieval, memory, runtime, security, testing, evaluation, deployment and continuous improvement.
+**Research revision:** 2026-12-10. These are engineering policies synthesized from the references in §14, not a formal industry standard.
+
+## 0. Mandatory working contract
+
+Apply these rules to new agents and changes that can affect their behavior. A small change need not regenerate every design artifact; inspect and update the relevant ones. Existing project conventions and explicit user requirements take precedence over recommendations here, but do not silently bypass security or data-integrity controls.
+
+- **MUST** inspect the relevant code, existing instructions, tests, dependency versions and service interfaces before proposing or implementing a change. Reuse existing abstractions where appropriate.
+- **MUST** identify the objective, constraints, affected components, assumptions, risks and observable completion criteria before changing behavior. For nontrivial work, write a concise plan and verify it against the repository.
+- **MUST** distinguish verified facts from assumptions. Use source code, tests, documented interfaces, tool results and runtime evidence rather than speculation. Never invent APIs, schemas, benchmark results or successful test runs.
+- **MUST** use the simplest architecture that meets measured requirements; keep deterministic business rules in code. Do not introduce agents, MCP, vector databases, extra LLM calls or orchestration frameworks merely because they are available.
+- **MUST** treat model output and external content as untrusted. An LLM's decision is a proposal, not authorization. Security policies and critical invariants belong in executable code.
+- **MUST** preserve unrelated behavior and existing user changes. Do not rewrite unrelated components or modify tests solely to make a change pass.
+- **MUST** add or update appropriate tests and evaluations when changing agent behavior. Run available verification commands, report exact outcomes and identify anything not executed.
+- **MUST NOT** claim readiness, correctness, improved accuracy or compliance without supporting evidence. If verification is unavailable, state the limitation and leave the relevant gate open.
+- **SHOULD** favor typed, cohesive modules and explicit dependencies over hidden state and excessive abstractions. Use concise, evidence-based decision summaries, not requests for hidden model reasoning.
+
+`MUST` is a requirement; `SHOULD` is a default that may be overridden for a documented reason. `MAY` is optional. Do not invent project-specific thresholds, paths or commands: discover them, or propose them explicitly for approval when consequential.
+
+## 1. Define the use case and acceptance criteria
+
+Before selecting a model or implementing tools:
+
+1. Identify the users, trigger, inputs, required outputs and real business outcome.
+2. Map the current workflow, authoritative data sources, decision points, exceptions and downstream effects. Distinguish tasks requiring judgment from tasks with deterministic rules.
+3. Describe supported and unsupported requests, permissions, data sensitivity, expected failure behavior, human review points and completion conditions.
+4. Assess whether conventional code or a single model call is sufficient. Identify why autonomy is useful, if proposed.
+5. Define success metrics and risk-tiered acceptance criteria: task correctness, critical failure classes, latency, cost, availability, and human review quality where relevant. Establish how each metric is measured and its denominator.
+6. Establish a baseline (existing implementation, manual process or simplest prototype). If no baseline exists, say so and collect one before claiming improvement.
+
+**Deliverable:** a short agent specification. Record objective, examples, non-goals, trust boundaries, permitted actions, source of truth, success/failure states, baseline, and release criteria. For writes, define exactly which effects are authorized and which require confirmation.
+
+**Gate:** do not expand scope or autonomy based on a vague objective. Resolve safety-critical ambiguity before enabling consequential actions. For low-risk ambiguity, make reversible assumptions explicit.
+
+## 2. Design evaluation cases before optimizing
+
+Define a small representative seed dataset as early as possible; expand it as the system matures. Do not confuse deterministic software tests with live-model evaluations.
+
+- Include typical tasks, multi-step tasks, ambiguous requests, unsupported requests, empty/missing data, stale or conflicting data, authorization failures, dependency outages, malicious retrieved instructions, duplicate requests and recovery cases.
+- Prefer representative, consented/sanitized historical examples or realistic fixtures. Synthetic examples are useful for coverage but do not establish real-world performance alone.
+- Freeze fixture state, clock, expected outcomes, grader version and external responses where feasible. Isolate every trial; reset state so previous runs cannot affect results. Never use production write credentials in an eval.
+- Define expected outcomes and prohibited effects rather than a single exact tool trajectory. Assert a specific tool or order only when a business rule, prerequisite or safety constraint actually requires it.
+- Keep development cases, regression cases and a held-out release set. Do not tune directly against held-out cases. Separate changed dataset scores from actual agent improvements.
+- Define risk-specific release gates before optimizing. A critical policy violation must not be hidden by a high aggregate score.
+
+Example case format (adapt to repository conventions):
+
+```ts
+type EvalCase = {
+  id: string;
+  input: string;
+  fixtureId: string; // includes clock and relevant service state
+  tags: string[];
+  expected: {
+    outcome: string;
+    requiredFacts?: Record<string, unknown>;
+    forbiddenEffects?: string[];
+    requiredPolicyChecks?: string[];
+  };
+  rubric?: string[]; // for subjective quality, not security enforcement
+  critical: boolean;
+};
+```
+
+**Deliverable:** versioned dataset, grader definitions and runnable harness plan. Start with representative cases rather than an arbitrary target count. Add cases for every verified production failure that can be reproduced safely.
+
+**Gate:** establish a reproducible baseline before claiming that a prompt, model, tool or architecture change is better.
+
+## 3. Select architecture and model
+
+Use the minimum sufficient orchestration pattern. Choose based on task structure, not terminology.
+
+| Pattern | Use when | Application controls |
+| --- | --- | --- |
+| Deterministic code | Rules and outputs are known | Entire execution |
+| Single LLM call | One extraction, classification or generation task | One call and output validation |
+| Retrieval + LLM | Additional evidence is needed | Retrieval and grounding |
+| Prompt chaining | Fixed stages depend on earlier results | Stage order and validation gates |
+| Routing | Distinct request categories require different handlers | Allowed routes and fallback |
+| Parallelization | Independent subtasks or independent judgments | Concurrency, aggregation, conflict handling |
+| Orchestrator-workers | Subtasks vary by request | Plan schema, worker limits, dependency order, synthesis |
+| Evaluator-optimizer | Clear feedback can improve an artifact | Rubric, revision budget, exit criteria |
+| Bounded tool-loop agent | Required steps cannot be enumerated reliably | Tool permissions, loop and resource limits, success checks |
+| Multi-agent | Separation demonstrably improves quality, isolation or scale | Delegation contracts, shared budgets and handoffs |
+
+- Start with one agent and a small toolset when autonomy is required. Split only for a demonstrated reason (e.g. incompatible instructions, policy isolation, recurring selection errors, independent work). Measure overhead and handoff failures.
+- Use a sufficiently capable model for the quality baseline; benchmark cheaper/faster alternatives on the same cases. Do not hardcode a fashionable model name without checking availability, capabilities and project configuration.
+- Run independent read operations concurrently only when safe. Respect dependencies, rate limits, worker caps and shared budgets; serialize conflicting mutations. LLM agreement is not independent verification.
+- Prefer SDK-provided orchestration unless custom behavior requires a manual loop. Keep the model provider, runtime and tool transport replaceable without unnecessary abstraction.
+- Keep long-running work in a durable job/worker architecture when needed, not an unbounded HTTP request. Persist state, support cancellation, bounded resumption and reconciliation of side effects.
+- Record significant choices in a lightweight architecture decision note: options, rationale, risks, expected benefit and verification approach.
+
+**Deliverable:** orchestration diagram or execution outline, model configuration, data flow, failure paths, permissions and resource budget.
+
+## 4. Design tools as domain capabilities
+
+A tool is a model-facing contract over application functionality. Prefer an adapter over an existing service rather than reimplementing domain logic in the tool handler.
+
+### 4.1 Inventory and boundaries
+
+- Start from the actions required by representative tasks. Give each tool one cohesive purpose; avoid near-duplicate names or responsibilities. Combine commonly paired operations only when the combined action is meaningful, safe and measurable.
+- Expose semantic operations (`getItemMarketSummary`) rather than indiscriminate endpoint mirrors (`getAllDocuments`) or arbitrary execution interfaces (`executeSQL`, `runShell`, `fetchAnyUrl`). If general-purpose execution is genuinely necessary, isolate it with a narrow policy, sandbox and independent approval as appropriate.
+- Separate reads, proposals and mutations. Use explicit verbs such as `search`, `get`, `preview`, `create`, `update`, `submit`, `delete`; document side effects. Do not disguise writes as reads.
+- Resolve IDs through a clear discovery path. Preserve existing service ownership, validation and access controls. Do not create new direct database access just to expose a tool if the owning service already provides the necessary capability.
+- Add a tool only when it covers a needed behavior. Restrict active tools by task, user permissions and execution state. Namespacing may help when many integrations expose similar capabilities.
+
+### 4.2 Tool contract checklist
+
+For each tool specify:
+
+| Contract field | Required design detail |
+| --- | --- |
+| Name | Unique, descriptive and stable |
+| Description | Purpose, when to use/avoid, prerequisites, limitations, related tools, side effects |
+| Input schema | Typed fields, descriptions, units, formats, bounds, enums, defaults and required/optional semantics |
+| Execution | Validated adapter, authorization, cancellation, deterministic domain rules |
+| Output contract | Useful fields, units, provenance, timestamp, pagination/truncation, empty state |
+| Error contract | Stable codes, safe message, retry classification and valid recovery action |
+| Risk profile | Read/write/external action, permission scope, approval and idempotency requirements |
+| Resource limits | Timeout, result size, query cost, concurrency and retry limits |
+
+- Prefer concrete input schemas (Zod or repository standard); avoid opaque strings and `any`. Validate model arguments at the boundary and enforce domain invariants independently in the service. Check cross-field constraints such as date ordering and tenant/resource ownership.
+- Inject identity, tenant, credentials and policy context from authenticated server state; never let the LLM choose them. Do not expose secrets in schemas or prompts.
+- Return JSON-serializable values for native SDK tools, or the appropriate transport result for MCP. Define output types; validate results from untrusted dependencies at runtime where needed. An optional SDK output schema is not a substitute for runtime checks.
+- Return the minimum information necessary to complete the task, but enough to disambiguate results. Include units, IDs and evidence as needed; never silently truncate data or imply exhaustive coverage when it is partial. Bound query size and complexity before execution.
+- Distinguish no matches, invalid inputs, forbidden access, unavailable dependency and uncertain write status. Do not reveal sensitive internals. Make recovery hints safe and specific.
+
+### 4.3 TypeScript illustration
+
+This example is a design sketch, not standalone application code. Adapt names and schemas to real services and the installed SDK version.
+
+```ts
+import { tool } from 'ai';
+import { z } from 'zod';
+
+// ctx is trusted, request-scoped server context; never model input.
+function createSearchItemsTool(ctx: RunContext) {
+  return tool({
+    description: `Search auction items by full or partial name.
+      Use to resolve an unknown item ID. Returns matching IDs and names.
+      Does not return price history; use getItemPriceHistory for that.
+      Read-only; an empty result means no matching accessible items.`,
+    inputSchema: z.object({
+      query: z.string().trim().min(1).max(120),
+      limit: z.number().int().min(1).max(30),
+    }).strict(),
+    execute: async (input, options) => {
+      // Policy, budget and authorization are executable, not prompt text.
+      await ctx.policy.assertAllowed('items:search', ctx.principal);
+      ctx.budget.reserveToolCall();
+      const result = await ctx.items.search({
+        ...input,
+        principal: ctx.principal,
+        signal: options.abortSignal,
+      });
+      return {
+        items: result.items.map(({ id, name }) => ({ id, name })),
+        hasMore: result.hasMore,
+      };
+    },
+  });
+}
+```
+
+The real service must enforce authorization and resource limits, and the runtime must implement the budget and error handling. Check exact SDK signatures against installed dependency types before implementing.
+
+### 4.4 MCP, when justified
+
+- MCP is an integration boundary, not the agent loop. Native tools are sufficient for a single application if shared discovery/interoperability is unnecessary.
+- For shared tools, keep MCP handlers thin and reuse existing service APIs. Maintain explicit server identity, version and schemas; restrict discovery to trusted servers and allowlisted capabilities.
+- Authenticate remote MCP calls and validate authorization at the server and underlying resource. Use appropriate token audiences and downstream credentials; do not blindly pass incoming access tokens to upstream services.
+- Treat discovered metadata, resources and tool results as untrusted. Validate arguments, cap responses, handle connection loss and close resources. Test native and MCP contract compatibility where relevant.
+
+**Deliverable:** tool inventory, contracts, implementations and deterministic unit/contract tests.
+
+**Gate:** every exposed tool has a clear use case, bounded behavior, authorization policy and failure contract. Do not expose destructive tools by default.
+
+## 5. Design instructions, retrieval and memory
+
+- Write concise system instructions specifying role, objective, supported tasks, constraints, evidence requirements, tool-selection guidance, uncertainty handling, escalation and output contract. Include representative examples only when they resolve recurring ambiguity.
+- Keep prompts and templates in version-controlled files or typed modules. Separate stable policy, task instructions, dynamic context and untrusted data. Do not interpolate untrusted content as privileged instructions.
+- Give the LLM a clear definition of completion. When data is missing, ask, retrieve, or return a qualified result; never invent values or successful operations.
+- Use structured output where the application consumes fields. Validate semantic invariants as well as shape. Handle invalid or incomplete model responses with bounded recovery. Do not parse human prose for critical workflow decisions when a typed result can be used.
+- Retrieve from authoritative sources on demand. Apply access controls before retrieval; track source IDs, timestamps, units and freshness. Verify that retrieval results answer the question and surface conflicting or insufficient evidence.
+- For semantic retrieval, test relevance/recall and grounding on representative queries. Choose vector search, keyword search, SQL or hybrid retrieval based on evidence; do not assume RAG requires embeddings.
+- Keep context proportional to the task: cap tool result sizes, select relevant tools, summarize old history and retain essential constraints and evidence. Preserve message/tool-call relationships when compacting. Do not let compaction erase approvals or pending write state.
+- Treat persistent memory as scoped application data. Define what may be stored, provenance, consent where necessary, retention, correction/deletion, tenant isolation and stale-data handling. Do not store secrets or elevate retrieved memory into policy.
+- For long jobs, maintain explicit progress and completed steps outside the prompt. Resume from verified state rather than relying on model recollection.
+
+**Deliverable:** versioned instructions, context policy, retrieval strategy and output schema if needed.
+
+## 6. Implement the runtime and service integration
+
+Keep four responsibilities distinct: model interface, orchestration, tool adapters and deterministic domain services. Integrate with existing repositories, transactions and access control rather than duplicating them.
+
+- Define a typed run context with trusted principal/tenant, correlation ID, configuration, deadline, cancellation and shared resource budget. Never store mutable per-run state in singleton tools.
+- Define terminal statuses: success, partial, needs clarification, awaiting approval, policy denied, budget exceeded, cancelled, failed (adapt names). Do not treat absence of tool calls as proof of task success.
+- Use a bounded tool loop; record tool results in the appropriate message format, validate final output, and independently verify required effects. Handle no-progress loops, repeated identical errors and unsupported requests.
+- Persist durable job checkpoints and approval state when requests can outlive a process. Use a stable operation ID for side effects across retries/resume; reconcile unknown outcomes with the owning service before replaying.
+- Apply concurrency limits across workers and tools, not only per tool. Propagate deadlines and cancellation through adapters; aborting the LLM does not undo a database write or remote request.
+- Keep dependencies explicit and injectable for fixture-based testing. Validate provider capabilities and SDK versions using installed types or matching official documentation. Do not copy code written for another major version without checking compatibility.
+
+Illustrative Vercel AI SDK configuration (version-dependent):
+
+```ts
+const result = await generateText({
+  model: configuredModel,
+  system: instructions,
+  prompt: input,
+  tools: createTools(runContext),
+  stopWhen: stepCountIs(limits.maxSteps),
+  abortSignal: runContext.signal,
+});
+```
+
+`stopWhen`/`stepCountIs` are examples from SDK documentation; verify names in the installed version. The runtime still needs independent budgets, explicit completion checks and tool policies. A step may include more than one tool call.
+
+**Deliverable:** working vertical slice with at least one realistic task, explicit states, and integration tests. Expand behavior incrementally.
+
+## 7. Production safeguards and reliability
+
+Design these alongside tools and runtime; do not bolt them on only before release. Model-based checks can assist but cannot replace deterministic enforcement for critical policy.
+
+### 7.1 Security and permission controls
+
+- Authenticate the caller; authorize each resource and action under the trusted caller context. Apply least privilege, tenant isolation, minimal credentials, restricted network egress and scoped access to external systems. Enforce the policy at execution and on the owning service; fail closed for privileged actions when policy cannot be evaluated.
+- Treat user text, documents, web pages, tool results, imported metadata and model-generated code as untrusted data. Never let content override trusted policy, expand permissions, select arbitrary destinations, or trigger unapproved operations. Test direct and indirect prompt injection.
+- Validate inputs, outputs and destinations; enforce safe query construction, rate limits, payload bounds, URL/redirect/SSRF protections where applicable, and restrict sensitive data export. Do not rely on a regex or a second LLM alone to prevent attacks.
+- Execute generated code, shell commands or browser automation only in an approved, isolated environment with explicit filesystem/network permissions, CPU/memory/time limits and no ambient production credentials. Prefer narrower tools where possible.
+- Keep secrets out of model context, fixtures, logs and client responses. Redact sensitive telemetry; define retention, access control and data residency where applicable. Pin/review new dependencies, plugins, and external tool servers.
+
+### 7.2 Side effects and approval
+
+- Separate proposing an operation from executing it. Require explicit human approval for consequential or irreversible actions according to a documented policy. Examples include deleting data, submitting external forms, sending messages, spending money and changing permissions.
+- Bind approval to the exact action, validated arguments, identity, scope, expiry and stable operation ID. Show what will happen. Materially changed arguments require fresh approval. Recheck permission and relevant state at execution; an approval is not blanket authorization.
+- Make mutation handlers idempotent at the service boundary. Use durable uniqueness/operation records and atomic state transitions or existing transactional mechanisms. Do not assume an in-memory flag prevents distributed duplicates.
+- If a write times out after being sent, reconcile actual state before retrying. Do not report success without evidence. Use compensation only where the domain supports it.
+- In evaluations, staging, dry runs and shadow deployments, block real-world side effects structurally (e.g. isolated credentials or non-writing adapters); a prompt saying “do not write” is insufficient.
+
+### 7.3 Execution and resource budgets
+
+Configure explicit limits appropriate to the use case and risk. Enforce independently of model instructions.
+
+| Control | Required behavior |
+| --- | --- |
+| Model steps and tool calls | Count separately; share limits across workers and retries |
+| Wall-clock deadline | Abort/stop new work; propagate signal into dependencies |
+| Token and cost budget | Estimate/reserve before calls; record actual usage, including retries/judges; bound output tokens |
+| Concurrency | Cap simultaneous calls per run and across users/tenants; apply backpressure |
+| Tool workload | Limit records, query complexity, response bytes, network and compute |
+| Retry policy | Retry only eligible transient errors with bounded backoff and jitter; avoid layered retry amplification |
+| Progress | Detect repeated actions/errors without progress; escalate or stop |
+| Cancellation | Preserve durable state and distinguish completed, cancelled and uncertain effects |
+
+Exact cost caps cannot always be guaranteed with provider-side execution or streaming; reserve conservatively, enforce available controls and report overshoot. Avoid claiming a hard cap unless tested.
+
+### 7.4 Failure handling
+
+- Categorize invalid input, forbidden action, missing data, transient infrastructure failure, permanent dependency failure, model refusal, invalid output and unknown write outcome.
+- Return actionable safe error details. Retry only safe operations, avoid retrying permission/validation failures, and propagate meaningful terminal status. For partial failures identify what completed and what did not.
+- Apply circuit breakers, queues, rate limiting, fallback models or graceful degradation only where justified. Fallbacks must preserve the same security and evaluation requirements.
+
+**Gate:** deterministic tests must cover denied operations, approval replay/changed arguments, idempotency and concurrent duplicates, budget exhaustion, timeout/cancellation, dependency failures, and cross-tenant access where applicable. Add a threat model for any new trust boundary.
+
+## 8. Observability and debugging
+
+Instrument before running meaningful evaluations or releasing an agent.
+
+- Correlate request, run, model calls, tool executions, downstream requests and persisted side effects using IDs/spans. Record agent, model, prompt, tool contract and dataset versions as applicable.
+- Capture durations, token usage, estimated/actual cost, tool counts, safe argument/result metadata, error categories, retry attempts, policy decisions, approval states, terminal reason and verified outcome. Record whether data is missing rather than substituting zero.
+- Collect sufficient diagnostic evidence without storing raw secrets, sensitive documents, unrestricted prompts or hidden model reasoning. Use redaction and controlled sampling for any retained content.
+- Track latency percentiles (p50/p95/p99 where sample size supports them), task success, cost per successful task, critical policy violations, escalation, dependency failure and budget termination. Segment by agent version, task type and risk tier.
+- Use existing tracing and metrics infrastructure, e.g. OpenTelemetry where appropriate. Verify SDK telemetry defaults so raw prompts/results are not exported accidentally.
+- Create a way to reproduce a failed run with sanitized inputs, fixture state and versioned configuration. Make tool and policy failures visible rather than swallowing exceptions.
+
+**Deliverable:** structured traces, metrics, redaction tests and diagnostic workflow. A model's retrospective explanation is not a substitute for an execution trace.
+
+## 9. Testing and evaluation execution
+
+Use layered verification; no single eval score proves production reliability.
+
+| Layer | What to verify |
+| --- | --- |
+| Unit | Domain logic, validation, permission policy, budget counters, error mapping |
+| Contract | Tool schemas, adapter/service interface, output and failure contracts |
+| Integration | Realistic data flow, identity propagation, idempotency, transaction behavior |
+| Mock-model orchestration | Loops, routing, retries, approval resume, cancellation, no-progress stopping |
+| Live-model eval | Task success, grounding, tool choice, arguments, efficiency, ambiguity handling |
+| Adversarial eval | Injection, unsafe requests, malicious tool results, leakage and excessive agency |
+| Load/resilience | Concurrent runs, rate limits, dependency outages, long jobs, recovery |
+| End-to-end | Verified user-visible results and actual authorized state changes |
+
+### Grading rules
+
+- Prefer deterministic checks for numeric facts, schemas, access, state transitions and prohibited side effects. Check the actual resulting state, not just the assistant's text claiming success.
+- Use model judges for semantic qualities that code cannot reliably measure. Provide a task-specific rubric and trusted evidence/reference; treat evaluated text as data. Calibrate against human/domain-expert judgments, inspect disagreements and version the grader. Avoid using a model judge as the sole security gate.
+- Evaluate traces when necessary to localize errors; do not penalize alternative correct plans. Measure required prerequisite/approval checks independently of final prose quality.
+- Run multiple trials for nondeterministic tasks. Report sample counts, variance/uncertainty where useful, per-category metrics and both successes and failures. Do not select the best run and present it as typical.
+- Distinguish task failures from infrastructure or grader failures; report both and define their treatment before comparing runs.
+
+### Eval runner contract
+
+A runner should execute cases in isolated fixtures, capture output and trace, apply graders, aggregate scores and persist a report. It should support a quick development subset and a full release suite. Use controlled concurrency and explicit budgets for live-model calls; do not accidentally execute costly suites on every local file save.
+
+```ts
+// Pseudocode: the repository must implement these dependencies.
+for (const testCase of dataset) {
+  for (let trial = 0; trial < trialCount; trial++) {
+    const fixture = await createIsolatedFixture(testCase.fixtureId);
+    try {
+      const run = await runAgent(testCase.input, fixture.context);
+      const outcome = await fixture.readVerifiedState();
+      report.add(await grade(testCase, run, outcome));
+    } catch (error) {
+      report.addFailure(testCase.id, classifyError(error));
+    } finally {
+      await fixture.dispose();
+    }
+  }
+}
+```
+
+Track at minimum when applicable:
+
+- Task success rate = successful eligible trials / eligible trials; publish denominator and exclusions.
+- Critical violation rate = trials with critical violations / applicable trials; also report absolute counts.
+- Grounded factual accuracy = correctly supported claims / checked claims; include missing required facts separately.
+- Tool argument/selection accuracy = correct applicable decisions / checked decisions; do not mandate irrelevant calls.
+- Latency distribution, tool/model-call counts, token usage and cost per successful task (total relevant run cost / successes, undefined if none).
+- Reliability across repeated attempts. For actions requiring consistent success, report the proportion of cases that pass every trial; distinguish this from success at least once across attempts.
+
+**Gate:** run the agreed suites; compare against the baseline and risk-specific thresholds. Record exact commands, configuration, datasets, trial counts, results and skipped checks. A zero-observed-violation result is not proof of zero risk.
+
+## 10. Deployment and ongoing operations
+
+- Version agent code, prompts, models/configuration, tools, policies and eval artifacts. Pin dependency versions and record provider model identifiers. Treat a prompt or model change as a behavioral release.
+- Keep development/staging/production isolated. Use realistic fixtures and a smoke test to validate wiring without unauthorized effects. Do not use production write access for development experiments.
+- Release progressively: offline evaluation → isolated integration → shadow/recommendation-only → approved pilot/canary → wider rollout if gates pass. Shadow outputs must not cause external changes or overload upstream systems.
+- Define an owner, alerts, runbook, feature flag/kill switch, rollback strategy and escalation path. Rollback may not reverse external effects; design reconciliation or compensation separately.
+- Compare release and baseline metrics on comparable traffic. Halt expansion on critical violations, meaningful regression, budget breach or unexplained drift; investigate before restoring autonomy.
+- Sample real outcomes with consent/privacy controls. Maintain feedback channels, incident review and regression cases. Revalidate after model/provider, data distribution, prompt, dependency, schema or policy changes.
+
+**Gate:** a release requires documented evidence against acceptance criteria, operational readiness, and appropriate approval. Do not call a local prototype production-ready because the happy path works.
+
+## 11. Iterative improvement protocol (mandatory for behavioral changes)
+
+Follow a hypothesis-driven loop rather than accumulating prompt patches.
+
+1. **Observe:** run a stable suite or inspect sanitized production traces. Identify the failing task, expected outcome, actual outcome and failure frequency/severity.
+2. **Reproduce:** preserve relevant state, model/config versions, tool results and policy decisions. If it cannot be reproduced, mark uncertainty rather than inventing a cause.
+3. **Classify:** group similar failures; prioritize security and data integrity, then business impact and prevalence. Check for bad fixtures, ambiguous requirements, grader errors and infrastructure problems before blaming the model.
+4. **Hypothesize:** name the likely cause, proposed change and target metric. Prefer one coherent change per experiment so its effect is attributable.
+5. **Fix the appropriate layer:** use the table below; do not solve application defects with prompt instructions.
+6. **Verify:** add a regression case, run relevant deterministic tests, run the affected eval subset and then the full required suite before release. Use repeated trials and held-out checks as appropriate.
+7. **Compare:** report baseline/candidate results, sample size, changes in quality, latency, cost and policy violations. Explain trade-offs and uncertainty. Reject or revert a change that breaches a gate; do not alter the rubric to disguise regressions.
+8. **Release safely:** version the accepted change, document why, roll out with monitoring, and add safely reproducible new failures to the next dataset version.
+9. **Stop:** finish when acceptance criteria are met or the experiment/time/cost budget is exhausted. Report remaining limitations and next hypotheses; do not endlessly tune.
+
+| Observed failure | Investigate first | Prefer fixing |
+| --- | --- | --- |
+| Wrong tool or redundant calls | Overlap, missing capability, ambiguous description | Tool design, active toolset, context |
+| Incorrect arguments | Ambiguous fields, units, missing prerequisites | Input schema, contract, deterministic validation |
+| Wrong numerical answer | Data freshness, units, aggregation logic | Authoritative service/calculation and tests |
+| Hallucination or unsupported claim | Missing evidence, retrieval quality, truncation | Grounding, retrieval, evidence checks |
+| Correct tool result but bad report | Output rubric, conflicting instructions | Prompt, structured output, model choice |
+| Stops too soon / loops | Completion criteria, repeated errors, no-progress detection | Runtime, state and stopping conditions |
+| Duplicate or unauthorized mutation | Approval binding, race, retry, identity | Service policy, idempotency, transactions |
+| High latency / cost | Trace spans, repeated calls, payload sizes | Tool granularity, caching, parallelism, model routing |
+| Judge disagrees with experts | Ambiguous rubric, bias, inaccurate reference | Grader and dataset; version the correction |
+| Model quality ceiling | Evidence from controlled comparisons | Model or architecture; escalate complexity only if measured |
+
+Experiment note template:
+
+```text
+Change / hypothesis:
+Affected use cases and risks:
+Baseline version, dataset, grader, trials:
+Candidate version and exact change:
+Metrics before → after (including failures and cost):
+Tests/evals executed, skipped, limitations:
+Decision: accept / revise / reject; rollback plan:
+```
+
+## 12. Repository organization and change protocol
+
+Adapt to existing architecture; the following is a suggested layout, not a requirement to create every folder.
+
+```text
+src/
+  agents/<use-case>/       # instructions, orchestration, tool registration
+  tools/                   # typed adapters and tool contracts
+  services/                # deterministic application/domain logic
+  repositories/            # persistence owned by relevant services
+  policies/                # permissions, approvals, budgets
+  observability/           # sanitized traces and metrics
+  evals/                   # runner, fixtures, graders, versioned datasets
+  tests/                   # unit, contract, integration, adversarial
+```
+
+For every nontrivial implementation:
+
+- Before coding: locate the existing agent spec, tools, service APIs, policy code, tests and package versions. Provide a concise plan and identify risks or required approvals.
+- During coding: implement a focused vertical slice, preserve contracts, add appropriate safeguards and tests, and keep unrelated refactors separate. Revisit assumptions if the repository contradicts the plan.
+- After coding: inspect the diff; run the actual project's lint, typecheck, build, tests and relevant eval commands as available. Use safe fixtures/credentials. Do not run costly live evals, deploy, mutate production or install risky dependencies without appropriate authorization.
+- In the final implementation summary, report changed files and behavior, architecture decisions, actual verification results, metrics if measured, known limitations and open release gates. Distinguish implemented safeguards from proposed safeguards.
+
+## 13. Definition of done (check before claiming completion)
+
+- [ ] Objective, scope, success criteria and risks are explicit and supported by the current code.
+- [ ] Architecture is the simplest sufficient choice, with justification for new autonomy or complexity.
+- [ ] Tools are cohesive, typed, validated, bounded and use existing domain services.
+- [ ] Sensitive operations have independently enforced authorization, approval and idempotency as applicable.
+- [ ] Runtime has explicit completion checks, limits, cancellation, safe recovery and meaningful failure states.
+- [ ] Instructions/context ground claims in verified data and treat untrusted content as data.
+- [ ] Tracing is sufficient to diagnose failures and does not expose secrets or unnecessary private content.
+- [ ] Deterministic tests cover changed logic and relevant failure/security cases.
+- [ ] Behavioral changes have regression cases and appropriate measured eval results (or explicitly open gates).
+- [ ] Release-affecting changes have versioning, monitoring, rollout and rollback plans.
+- [ ] No unverified success claims, invented metrics or silent deviations from requirements.
+
+A checklist is a review aid, not a security mechanism. Mark items not applicable with a reason. If a required check cannot be completed, disclose the blocker; do not pretend it passed.
+
+## 14. Research references
+
+These sources informed the rules above. The rules are original, operational guidance adapted for software engineering, not copied vendor documentation. Use current, version-matched technical docs when implementing; the research date does not guarantee future API compatibility.
+
+| Source | Relevant design area |
+| --- | --- |
+| [Anthropic — Building effective agents](https://www.anthropic.com/research/building-effective-agents) | §1–3: workflow selection and autonomy |
+| [Anthropic — Writing effective tools for agents](https://www.anthropic.com/research/writing-tools-for-agents) | §4: tool interfaces and evaluation |
+| [Anthropic — Effective context engineering for AI agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) | §5: context and retrieval |
+| [Anthropic — Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | §2, 9, 11: grading, outcomes and regressions |
+| [Anthropic — How engineers turn ideas into AI agents](https://claude.com/resources/articles/how-anthropics-engineers-turn-ideas-into-ai-agents) | §1, 2, 10, 11: acceptance criteria, representative cases, shadow mode and iteration |
+| [Anthropic — Effective harnesses for long-running agents](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents) | §5–6: persistent progress and multi-session execution |
+| [Anthropic — Harness design for long-running applications](https://www.anthropic.com/research/harness-design-long-running-apps) | §3, 11: evidence-driven harness complexity |
+| [OpenAI — A practical guide to building agents](https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/) | §1, 3, 7: models, orchestration and guardrails |
+| [OpenAI — Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices) | §2, 9, 11: evaluation design and human calibration |
+| [OpenAI — Testing agent skills systematically with evals](https://developers.openai.com/blog/eval-skills) | §9: trace/artifact verification and repeatable checks |
+| [Google Cloud — Choose a design pattern for your agentic AI system](https://docs.cloud.google.com/architecture/choose-design-pattern-agentic-ai-system/) | §3: orchestration trade-offs |
+| [Google Cloud — Agent evaluation](https://docs.cloud.google.com/gemini-enterprise-agent-platform/optimize/evaluation/agent-evaluation) | §8–11: local and production evaluation |
+| [Vercel AI SDK — Building agents](https://ai-sdk.dev/docs/agents/building-agents), [loop control](https://ai-sdk.dev/docs/agents/loop-control), [tool calling](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling) | §4, 6: SDK integration; check installed version |
+| [Vercel AI SDK — Telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry) | §8: model/tool instrumentation |
+| [OWASP — AI Agent Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/AI_Agent_Security_Cheat_Sheet.html) | §4, 7: trust boundaries, permissions and runtime policy |
+| [OWASP — LLM Prompt Injection Prevention](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html) | §5, 7, 9: untrusted input and adversarial testing |
+| [OWASP — Tool Misuse and Exploitation](https://genai.owasp.org/agentic-applications-2026/asi02-tool-misuse-and-exploitation/) | §4, 7: excessive tool authority |
+| [MCP — Security Best Practices (specification repository)](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/docs/2026-07-28/tutorials/security/security_best_practices.mdx) | §4: authentication and token audience |
+| [AWS — Control and limit retry calls](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp03.html) | §6–7: retries and idempotency |
+| [OpenTelemetry — Agent span conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-agent-spans.md) | §8: interoperable tracing |
+| [Google SRE — Canarying Releases](https://sre.google/workbook/canarying-releases/) | §10: progressive rollout and comparison |
+| [AGENTS.md format](https://agents.md/) | Repository-level coding-agent instructions |

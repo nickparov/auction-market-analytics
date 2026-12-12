@@ -20,4 +20,5 @@ export interface AppConfig {
     readonly secure: boolean
     readonly sameSite: CookieSameSite
   }
+  readonly internalServiceSecret: string
 }

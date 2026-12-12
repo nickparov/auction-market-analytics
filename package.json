@@ -4,7 +4,8 @@
   "workspaces": [
     "packages/*",
     "services/items",
-    "services/items-worker"
+    "services/items-worker",
+    "services/chat"
   ],
   "scripts": {
     "docker:prod": "docker compose -f docker-compose.prod.yml up --build",

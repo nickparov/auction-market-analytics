@@ -10,12 +10,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@auction-market/auth-tools": "*",
     "@auction-market/items-core": "*",
     "amqplib": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.4",
     "express": "^5.1.0",
-    "jose": "^6.1.0",
     "mongoose": "^9.10.2",
     "multer": "^2.0.2",
     "socket.io": "^4.8.1"

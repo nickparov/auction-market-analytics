@@ -37,6 +37,7 @@ export { catalogIdentityKey } from './application/ports/CatalogItemRepo.js'
 export type { ObservationListCache } from './application/ports/ObservationListCache.js'
 export type { CatalogItemCache } from './application/ports/CatalogItemCache.js'
 export type { AnalyticsReportCache } from './application/ports/AnalyticsReportCache.js'
+export type { UnitOfWork } from './application/ports/UnitOfWork.js'
 
 export { AnalyticsReportProcessor } from './application/services/AnalyticsReportProcessor.js'
 export { BatchProcessor } from './application/services/BatchProcessor.js'
@@ -62,6 +63,7 @@ export { RedisAnalyticsReportCache } from './infrastructure/cache/RedisAnalytics
 export { connectRedis, type RedisClient } from './infrastructure/cache/connectRedis.js'
 
 export { connectMongo, disconnectMongo } from './infrastructure/database/connectMongo.js'
+export { MongoUnitOfWork } from './infrastructure/database/MongoUnitOfWork.js'
 export {
   watchBatchHistory,
   ensureBatchHistoryPreImages,

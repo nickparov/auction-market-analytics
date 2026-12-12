@@ -3,6 +3,7 @@ import express, { type Express, type Router } from 'express'
 
 export interface HttpAppOptions {
   readonly authRouter: Router
+  readonly internalAuthRouter: Router
   readonly trustProxy: boolean
 }
 
@@ -17,6 +18,7 @@ export function createHttpApp(options: HttpAppOptions): Express {
     response.json({ status: 'ok' })
   })
   app.use(options.authRouter)
+  app.use(options.internalAuthRouter)
 
   return app
 }

@@ -1,5 +1,5 @@
 import type { Request } from 'express'
-import type { AuthenticatedRequest } from '../../../../../infrastructure/http/requireAuth.js'
+import type { AuthenticatedRequest } from '@auction-market/auth-tools'
 import type { ListBatchesInput } from '../../types/ListBatchesInput.js'
 
 export class ListBatchesController {

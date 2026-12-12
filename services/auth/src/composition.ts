@@ -12,6 +12,7 @@ import { connectMongo } from './infrastructure/database/connectMongo.js'
 import { GoogleIdTokenVerifier } from './infrastructure/google/GoogleIdTokenVerifier.js'
 import { createAuthRoutes } from './infrastructure/http/createAuthRoutes.js'
 import { createHttpApp } from './infrastructure/http/createHttpApp.js'
+import { createInternalAuthRoutes } from './infrastructure/http/createInternalAuthRoutes.js'
 import { UuidGenerator } from './infrastructure/ids/UuidGenerator.js'
 import { JoseTokenService } from './infrastructure/jwt/JoseTokenService.js'
 
@@ -68,6 +69,11 @@ export async function composeAuthService(config: AppConfig): Promise<AuthService
       },
       cookieJar,
     ),
+    internalAuthRouter: createInternalAuthRoutes({
+      refreshSession,
+      cookieJar,
+      internalServiceSecret: config.internalServiceSecret,
+    }),
     trustProxy: config.trustProxy,
   })
 

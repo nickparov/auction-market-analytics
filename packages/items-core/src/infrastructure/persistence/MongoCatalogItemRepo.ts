@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { CatalogItem } from '../../domain/CatalogItem.js'
+import { getMongoSession } from '../database/mongoTransactionContext.js'
 import { AuctionItemModel } from './models/AuctionItemModel.js'
 import { CatalogItemModel } from './models/CatalogItemModel.js'
 import {
@@ -54,8 +55,9 @@ export class MongoCatalogItemRepo implements CatalogItemRepo {
       createdAt: now,
     }))
 
+    const session = getMongoSession()
     try {
-      await CatalogItemModel.insertMany(documents, { ordered: false })
+      await CatalogItemModel.insertMany(documents, { ordered: false, session })
       for (const document of documents) {
         resolved.set(catalogIdentityKey(document.normalizedName), document._id)
       }
@@ -79,6 +81,7 @@ export class MongoCatalogItemRepo implements CatalogItemRepo {
       normalizedName: { $in: identities.map((identity) => identity.normalizedName) },
     })
       .select({ _id: 1, normalizedName: 1 })
+      .session(getMongoSession() ?? null)
       .lean()
 
     for (const document of documents) {
@@ -112,9 +115,13 @@ export class MongoCatalogItemRepo implements CatalogItemRepo {
   }
 
   async deleteIfUnused(id: string): Promise<void> {
-    const remaining = await AuctionItemModel.countDocuments({ catalogItemId: id })
+    const session = getMongoSession()
+    const remaining = await AuctionItemModel.countDocuments(
+      { catalogItemId: id },
+      { session },
+    )
     if (remaining === 0) {
-      await CatalogItemModel.deleteOne({ _id: id })
+      await CatalogItemModel.deleteOne({ _id: id }, { session })
     }
   }
 
@@ -123,17 +130,21 @@ export class MongoCatalogItemRepo implements CatalogItemRepo {
       return 0
     }
 
+    const session = getMongoSession()
     const uniqueIds = [...new Set(ids)]
     const stillUsed = await AuctionItemModel.distinct('catalogItemId', {
       catalogItemId: { $in: uniqueIds },
-    })
+    }).session(session ?? null)
     const usedSet = new Set(stillUsed.map(String))
     const unusedIds = uniqueIds.filter((id) => !usedSet.has(id))
     if (unusedIds.length === 0) {
       return 0
     }
 
-    const result = await CatalogItemModel.deleteMany({ _id: { $in: unusedIds } })
+    const result = await CatalogItemModel.deleteMany(
+      { _id: { $in: unusedIds } },
+      { session },
+    )
     return result.deletedCount
   }
 

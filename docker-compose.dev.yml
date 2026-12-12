@@ -50,6 +50,7 @@ services:
       COOKIE_SECURE: 'false'
       COOKIE_SAME_SITE: lax
       TRUST_PROXY: 'true'
+      INTERNAL_SERVICE_SECRET: dev-internal-service-secret
     volumes:
       - ./services/auth:/app
       - auth_node_modules:/app/node_modules
@@ -97,11 +98,17 @@ services:
       UPLOAD_DIR: /data/uploads
       SOCKET_PATH: /ws/items/
       COOKIE_SECURE: 'false'
+      COOKIE_SAME_SITE: lax
+      ACCESS_TOKEN_TTL_SECONDS: 900
+      REFRESH_TOKEN_TTL_SECONDS: 2592000
+      AUTH_INTERNAL_URL: http://auth:3002
+      INTERNAL_SERVICE_SECRET: dev-internal-service-secret
       TRUST_PROXY: 'true'
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       REDIS_URL: redis://redis:6379
     volumes:
       - ./packages/items-core:/app/packages/items-core
+      - ./packages/auth-tools:/app/packages/auth-tools
       - ./services/items:/app/services/items
       - items_workspace_node_modules:/app/node_modules
       - ./keys/jwt_public.pem:/run/secrets/jwt_public.pem:ro
@@ -113,6 +120,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      auth:
+        condition: service_started
 
   # Separate worker package; shares items Mongo DB + uploads volume with the API.
   items-worker:
@@ -143,8 +152,8 @@ services:
 
   chat:
     build:
-      context: ./services/chat
-      dockerfile: Dockerfile.dev
+      context: .
+      dockerfile: services/chat/Dockerfile.dev
     environment:
       PORT: 3000
       STORAGE: mongo
@@ -154,14 +163,23 @@ services:
       JWT_ISSUER: auction-market-auth
       JWT_AUDIENCE: auction-market-app
       SOCKET_PATH: /ws/chat/
+      COOKIE_SECURE: 'false'
+      COOKIE_SAME_SITE: lax
+      ACCESS_TOKEN_TTL_SECONDS: 900
+      REFRESH_TOKEN_TTL_SECONDS: 2592000
+      AUTH_INTERNAL_URL: http://auth:3002
+      INTERNAL_SERVICE_SECRET: dev-internal-service-secret
       TRUST_PROXY: 'true'
     volumes:
-      - ./services/chat:/app
-      - chat_node_modules:/app/node_modules
+      - ./packages/auth-tools:/app/packages/auth-tools
+      - ./services/chat:/app/services/chat
+      - chat_workspace_node_modules:/app/node_modules
       - ./keys/jwt_public.pem:/run/secrets/jwt_public.pem:ro
     depends_on:
       mongo:
         condition: service_healthy
+      auth:
+        condition: service_started
 
   ui:
     build:
@@ -195,5 +213,5 @@ volumes:
   auth_node_modules:
   items_workspace_node_modules:
   items_worker_node_modules:
-  chat_node_modules:
+  chat_workspace_node_modules:
   ui_node_modules:

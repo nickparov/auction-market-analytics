@@ -31,6 +31,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       secure: readBoolean(env, 'COOKIE_SECURE', false),
       sameSite: readSameSite(env),
     },
+    internalServiceSecret: readRequired(env, 'INTERNAL_SERVICE_SECRET'),
   }
 }
 

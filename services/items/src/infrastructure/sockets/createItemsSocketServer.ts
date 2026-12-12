@@ -1,8 +1,12 @@
 import type { Server as HttpServer } from 'node:http'
 import { Server } from 'socket.io'
 import { analyticsReportPeriodRoom } from '@auction-market/items-core'
-import type { AccessTokenVerifier } from '../auth/AccessTokenVerifier.js'
-import { readAccessTokenFromHandshake } from '../auth/parseCookieHeader.js'
+import {
+  applySocketAuth,
+  type AuthCookieWriter,
+  type AccessTokenVerifier,
+  type AuthRefreshClient,
+} from '@auction-market/auth-tools'
 
 function normalizeIso(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim()) {
@@ -19,7 +23,9 @@ export function createItemsSocketServer(
   httpServer: HttpServer,
   options: {
     socketPath: string
-    accessTokenVerifier: AccessTokenVerifier
+    verifier: AccessTokenVerifier
+    refreshClient: AuthRefreshClient
+    cookieWriter: AuthCookieWriter
   },
 ): Server {
   const path = options.socketPath.endsWith('/')
@@ -34,19 +40,10 @@ export function createItemsSocketServer(
     },
   })
 
-  io.use(async (socket, next) => {
-    try {
-      const accessToken = readAccessTokenFromHandshake(socket.request.headers.cookie)
-      if (!accessToken) {
-        next(new Error('Unauthorized'))
-        return
-      }
-      const claims = await options.accessTokenVerifier.verify(accessToken)
-      socket.data.userId = claims.userId
-      next()
-    } catch {
-      next(new Error('Unauthorized'))
-    }
+  applySocketAuth(io, {
+    verifier: options.verifier,
+    refreshClient: options.refreshClient,
+    cookieWriter: options.cookieWriter,
   })
 
   io.on('connection', (socket) => {

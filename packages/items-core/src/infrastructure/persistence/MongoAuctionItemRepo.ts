@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { AuctionItem, type AuctionItemFields } from '../../domain/AuctionItem.js'
+import { getMongoSession } from '../database/mongoTransactionContext.js'
 import { AuctionItemModel } from './models/AuctionItemModel.js'
 import type {
   AuctionItemRepo,
@@ -51,13 +52,15 @@ export class MongoAuctionItemRepo implements AuctionItemRepo {
       },
     }))
 
-    const writeResult = await AuctionItemModel.bulkWrite(ops, { ordered: false })
+    const session = getMongoSession()
+    const writeResult = await AuctionItemModel.bulkWrite(ops, { ordered: false, session })
     const upsertedIndexes = new Set(
       Object.keys(writeResult.upsertedIds ?? {}).map((index) => Number(index)),
     )
 
     const documents = await AuctionItemModel.find({ fingerprint: { $in: fingerprints } })
       .select({ _id: 1, fingerprint: 1 })
+      .session(session ?? null)
       .lean()
     const idByFingerprint = new Map(
       documents.map((document) => [String(document.fingerprint), String(document._id)]),
@@ -102,9 +105,11 @@ export class MongoAuctionItemRepo implements AuctionItemRepo {
       return []
     }
 
+    const session = getMongoSession()
     const ids = entries.map((entry) => entry.id)
     const documents = await AuctionItemModel.find({ _id: { $in: ids } })
       .select({ _id: 1, catalogItemId: 1 })
+      .session(session ?? null)
       .lean()
     const catalogIds = [
       ...new Set(documents.map((document) => String(document.catalogItemId))),
@@ -117,14 +122,17 @@ export class MongoAuctionItemRepo implements AuctionItemRepo {
           update: { $inc: { referenceCount: -entry.by } },
         },
       })),
-      { ordered: false },
+      { ordered: false, session },
     )
 
     return catalogIds
   }
 
   async deleteIfUnreferenced(id: string): Promise<boolean> {
-    const result = await AuctionItemModel.deleteOne({ _id: id, referenceCount: { $lte: 0 } })
+    const result = await AuctionItemModel.deleteOne(
+      { _id: id, referenceCount: { $lte: 0 } },
+      { session: getMongoSession() },
+    )
     return result.deletedCount > 0
   }
 
@@ -132,10 +140,13 @@ export class MongoAuctionItemRepo implements AuctionItemRepo {
     if (ids.length === 0) {
       return 0
     }
-    const result = await AuctionItemModel.deleteMany({
-      _id: { $in: ids },
-      referenceCount: { $lte: 0 },
-    })
+    const result = await AuctionItemModel.deleteMany(
+      {
+        _id: { $in: ids },
+        referenceCount: { $lte: 0 },
+      },
+      { session: getMongoSession() },
+    )
     return result.deletedCount
   }
 

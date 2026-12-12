@@ -31,6 +31,7 @@ services:
       COOKIE_SECURE: 'false'
       COOKIE_SAME_SITE: lax
       TRUST_PROXY: 'true'
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-prod-internal-service-secret}
     volumes:
       - ./keys/jwt_private.pem:/run/secrets/jwt_private.pem:ro
       - ./keys/jwt_public.pem:/run/secrets/jwt_public.pem:ro
@@ -76,6 +77,11 @@ services:
       UPLOAD_DIR: /data/uploads
       SOCKET_PATH: /ws/items/
       COOKIE_SECURE: 'false'
+      COOKIE_SAME_SITE: lax
+      ACCESS_TOKEN_TTL_SECONDS: 900
+      REFRESH_TOKEN_TTL_SECONDS: 2592000
+      AUTH_INTERNAL_URL: http://auth:3002
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-prod-internal-service-secret}
       TRUST_PROXY: 'true'
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       REDIS_URL: redis://redis:6379
@@ -89,6 +95,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      auth:
+        condition: service_started
 
   items-worker:
     build:
@@ -114,7 +122,9 @@ services:
       replicas: 2
 
   chat:
-    build: ./services/chat
+    build:
+      context: .
+      dockerfile: services/chat/Dockerfile
     environment:
       PORT: 3000
       STORAGE: mongo
@@ -124,12 +134,20 @@ services:
       JWT_ISSUER: auction-market-auth
       JWT_AUDIENCE: auction-market-app
       SOCKET_PATH: /ws/chat/
+      COOKIE_SECURE: 'false'
+      COOKIE_SAME_SITE: lax
+      ACCESS_TOKEN_TTL_SECONDS: 900
+      REFRESH_TOKEN_TTL_SECONDS: 2592000
+      AUTH_INTERNAL_URL: http://auth:3002
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-prod-internal-service-secret}
       TRUST_PROXY: 'true'
     volumes:
       - ./keys/jwt_public.pem:/run/secrets/jwt_public.pem:ro
     depends_on:
       mongo:
         condition: service_healthy
+      auth:
+        condition: service_started
 
   ui:
     build:

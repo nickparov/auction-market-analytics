@@ -15,6 +15,9 @@ import type { AuctionItemRepo } from "../ports/AuctionItemRepo.js";
 import type { BatchClaimRepo } from "../ports/BatchClaimRepo.js";
 import type { BatchHistoryRepo } from "../ports/BatchHistoryRepo.js";
 import type { BatchItemRepo } from "../ports/BatchItemRepo.js";
+import type { CatalogItemCache } from "../ports/CatalogItemCache.js";
+import type { ObservationListCache } from "../ports/ObservationListCache.js";
+import type { UnitOfWork } from "../ports/UnitOfWork.js";
 import { ValidationError } from "../../shared/errors/ItemsErrors.js";
 import { parseAuctionItemFields } from "./AuctionItemValidator.js";
 import { computeAuctionFingerprint } from "./FingerprintService.js";
@@ -36,6 +39,9 @@ export class BatchProcessor {
     private readonly batchItemRepo: BatchItemRepo,
     private readonly catalogItemRepo: CatalogItemRepo,
     private readonly auctionItemRepo: AuctionItemRepo,
+    private readonly uow: UnitOfWork,
+    private readonly catalogItemCache: CatalogItemCache,
+    private readonly observationListCache: ObservationListCache,
   ) {}
 
   // Turn a staged auction dump JSON upload into catalog + auction rows, reporting progress as it goes.
@@ -148,16 +154,32 @@ export class BatchProcessor {
           `[process ${batchId}] completed total=${totalItems} processed=${processedItems} new=${newItems}`,
         );
       } catch (error) {
-        // Infra/unexpected errors mark the batch failed; validation skips never reach here.
+        // Infra/unexpected errors: roll back committed chunks, then mark failed.
         const message =
           error instanceof Error ? error.message : "Batch processing failed";
         console.error(`[process ${batchId}] failed: ${message}`);
+
+        let failureError = message;
+        try {
+          console.log(`[process ${batchId}] compensating committed chunks`);
+          await this.compensateBatchWrites(batchId);
+        } catch (compensateError) {
+          const compensateMessage =
+            compensateError instanceof Error
+              ? compensateError.message
+              : "Batch compensate failed";
+          console.error(
+            `[process ${batchId}] compensate failed: ${compensateMessage}`,
+          );
+          failureError = `${message}; compensate failed: ${compensateMessage}`;
+        }
+
         await this.batchHistoryRepo.updateProgress(batchId, {
           status: "failed",
           totalItems,
-          processedItems,
-          newItems,
-          error: message,
+          processedItems: 0,
+          newItems: 0,
+          error: failureError,
           completedAt: new Date(),
         });
       } finally {
@@ -179,40 +201,8 @@ export class BatchProcessor {
       return;
     }
 
-    const associations = await this.batchItemRepo.listByBatchId(batchId);
-    console.log(
-      `[delete ${batchId}] start associations=${associations.length}`,
-    );
-    const catalogIds = new Set<string>();
-
-    for (let offset = 0; offset < associations.length; offset += CHUNK_SIZE) {
-      const chunk = associations.slice(offset, offset + CHUNK_SIZE);
-      const deltas = chunk.map((association) => ({
-        id: association.itemId,
-        by: association.occurrences,
-      }));
-
-      const touchedCatalogIds =
-        await this.auctionItemRepo.bulkDecrementReferenceCounts(deltas);
-      for (const catalogId of touchedCatalogIds) {
-        catalogIds.add(catalogId);
-      }
-
-      await this.auctionItemRepo.deleteUnreferenced(
-        deltas.map((delta) => delta.id),
-      );
-      await this.batchClaimRepo.touchClaim(batchId);
-      console.log(
-        `[delete ${batchId}] chunk offset=${offset} size=${chunk.length}`,
-      );
-    }
-
-    console.log(`[delete ${batchId}] removing batch joins`);
-    await this.batchItemRepo.deleteByBatchId(batchId);
-    console.log(
-      `[delete ${batchId}] removing unused catalogs candidates=${catalogIds.size}`,
-    );
-    await this.catalogItemRepo.deleteUnused([...catalogIds]);
+    console.log(`[delete ${batchId}] start compensate`);
+    await this.compensateBatchWrites(batchId);
 
     const stagedFilePath =
       await this.batchHistoryRepo.findStagedFilePath(batchId);
@@ -225,7 +215,50 @@ export class BatchProcessor {
     console.log(`[delete ${batchId}] removed batch history`);
   }
 
-  // Persist one chunk: dedupe rows, resolve catalogs, upsert auctions, then link them to the batch.
+  // Undo this batch's ledger: decrement refs, drop orphans/joins, remove unused catalogs.
+  private async compensateBatchWrites(batchId: string): Promise<void> {
+    const associations = await this.batchItemRepo.listByBatchId(batchId);
+    console.log(
+      `[compensate ${batchId}] associations=${associations.length}`,
+    );
+    const catalogIds = new Set<string>();
+
+    for (let offset = 0; offset < associations.length; offset += CHUNK_SIZE) {
+      const chunk = associations.slice(offset, offset + CHUNK_SIZE);
+      const deltas = chunk.map((association) => ({
+        id: association.itemId,
+        by: association.occurrences,
+      }));
+
+      const touchedCatalogIds = await this.uow.runInTransaction(async () => {
+        const ids = await this.auctionItemRepo.bulkDecrementReferenceCounts(
+          deltas,
+        );
+        await this.auctionItemRepo.deleteUnreferenced(
+          deltas.map((delta) => delta.id),
+        );
+        return ids;
+      });
+
+      for (const catalogId of touchedCatalogIds) {
+        catalogIds.add(catalogId);
+      }
+      await this.observationListCache.invalidateCatalogIds(touchedCatalogIds);
+      await this.batchClaimRepo.touchClaim(batchId);
+      console.log(
+        `[compensate ${batchId}] chunk offset=${offset} size=${chunk.length}`,
+      );
+    }
+
+    console.log(`[compensate ${batchId}] removing batch joins`);
+    await this.batchItemRepo.deleteByBatchId(batchId);
+    console.log(
+      `[compensate ${batchId}] removing unused catalogs candidates=${catalogIds.size}`,
+    );
+    await this.catalogItemRepo.deleteUnused([...catalogIds]);
+  }
+
+  // Persist one chunk atomically: catalogs + auctions + joins, then invalidate Redis.
   private async flushChunk(
     batchId: string,
     rows: PreparedRow[],
@@ -245,63 +278,86 @@ export class BatchProcessor {
       }
     }
 
-    // Find-or-create catalog items only for identities not already seen in this batch.
     const identities = [...collapsed.values()].map(({ row }) => ({
       name: row.fields.Name,
       normalizedName: row.normalizedName,
     }));
 
     const uncached = identities.filter(
-      (identity) => !catalogCache.has(catalogIdentityKey(identity.normalizedName)),
+      (identity) =>
+        !catalogCache.has(catalogIdentityKey(identity.normalizedName)),
     );
-    if (uncached.length > 0) {
-      const resolved = await this.catalogItemRepo.resolveIdentities(uncached);
-      for (const [key, id] of resolved) {
-        catalogCache.set(key, id);
-      }
-    }
 
-    // Attach each unique auction row to its catalog id before the bulk write.
-    const auctionEntries = [...collapsed.values()].map(
-      ({ row, occurrences }) => {
-        const catalogItemId = catalogCache.get(
-          catalogIdentityKey(row.normalizedName),
+    // Local catalog map so a txn retry/abort never pollutes the in-memory cache.
+    const { newItems, catalogIds, resolvedEntries } =
+      await this.uow.runInTransaction(async () => {
+        const localCatalog = new Map(catalogCache);
+        if (uncached.length > 0) {
+          const resolved =
+            await this.catalogItemRepo.resolveIdentities(uncached);
+          for (const [key, id] of resolved) {
+            localCatalog.set(key, id);
+          }
+        }
+
+        const auctionEntries = [...collapsed.values()].map(
+          ({ row, occurrences }) => {
+            const catalogItemId = localCatalog.get(
+              catalogIdentityKey(row.normalizedName),
+            );
+            if (!catalogItemId) {
+              throw new Error(
+                `Catalog id missing for name=${row.normalizedName}`,
+              );
+            }
+            return {
+              fingerprint: row.fingerprint,
+              catalogItemId,
+              fields: row.fields,
+              occurrences,
+            };
+          },
         );
-        if (!catalogItemId) {
-          throw new Error(
-            `Catalog id missing for name=${row.normalizedName}`,
+
+        const upsertResults =
+          await this.auctionItemRepo.upsertByFingerprints(auctionEntries);
+        let created = 0;
+        const associations: BatchItem[] = [];
+        for (const result of upsertResults) {
+          if (result.wasNew) {
+            created += 1;
+          }
+          const collapsedRow = collapsed.get(result.fingerprint);
+          associations.push(
+            new BatchItem(
+              batchId,
+              result.id,
+              collapsedRow?.occurrences ?? 1,
+              result.wasNew,
+            ),
           );
         }
-        return {
-          fingerprint: row.fingerprint,
-          catalogItemId,
-          fields: row.fields,
-          occurrences,
-        };
-      },
-    );
 
-    // Upsert auctions by fingerprint, then write batch↔auction joins with occurrence counts.
-    const upsertResults =
-      await this.auctionItemRepo.upsertByFingerprints(auctionEntries);
-    let newItems = 0;
-    const associations: BatchItem[] = [];
-    for (const result of upsertResults) {
-      if (result.wasNew) {
-        newItems += 1;
-      }
-      const collapsedRow = collapsed.get(result.fingerprint);
-      associations.push(
-        new BatchItem(
-          batchId,
-          result.id,
-          collapsedRow?.occurrences ?? 1,
-          result.wasNew,
-        ),
-      );
+        await this.batchItemRepo.bulkUpsertAssociations(associations);
+
+        return {
+          newItems: created,
+          catalogIds: [
+            ...new Set(auctionEntries.map((entry) => entry.catalogItemId)),
+          ],
+          resolvedEntries: [...localCatalog.entries()],
+        };
+      });
+
+    for (const [key, id] of resolvedEntries) {
+      catalogCache.set(key, id);
     }
 
-    await this.batchItemRepo.bulkUpsertAssociations(associations);
+    // Redis only after the Mongo txn commits.
+    if (uncached.length > 0) {
+      await this.catalogItemCache.invalidateAllSearches();
+    }
+    await this.observationListCache.invalidateCatalogIds(catalogIds);
 
     return { processedItems: rows.length, newItems };
   }

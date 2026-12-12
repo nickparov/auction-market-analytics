@@ -3,7 +3,7 @@ import {
   UnsupportedMediaTypeError,
   ValidationError,
 } from '../../../../../shared/errors/ItemsErrors.js'
-import type { AuthenticatedRequest } from '../../../../../infrastructure/http/requireAuth.js'
+import type { AuthenticatedRequest } from '@auction-market/auth-tools'
 import type { UploadBatchInput } from '../../types/UploadBatchInput.js'
 
 export class UploadBatchController {

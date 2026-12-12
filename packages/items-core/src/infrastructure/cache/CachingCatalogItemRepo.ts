@@ -4,6 +4,7 @@ import type {
   CatalogItemRepo,
 } from '../../application/ports/CatalogItemRepo.js'
 import type { CatalogItemCache } from '../../application/ports/CatalogItemCache.js'
+import { isInMongoTransaction } from '../database/mongoTransactionContext.js'
 
 // Decorates CatalogItemRepo: caches id/identity/search reads; invalidates on catalog writes.
 export class CachingCatalogItemRepo implements CatalogItemRepo {
@@ -33,8 +34,10 @@ export class CachingCatalogItemRepo implements CatalogItemRepo {
 
   async resolveIdentities(identities: CatalogIdentity[]): Promise<Map<string, string>> {
     const resolved = await this.inner.resolveIdentities(identities)
-    // New catalogs may have been inserted; bump search namespace without scanning.
-    await this.cache.invalidateAllSearches()
+    // Skip while a UnitOfWork txn is open; BatchProcessor invalidates after commit.
+    if (!isInMongoTransaction()) {
+      await this.cache.invalidateAllSearches()
+    }
     return resolved
   }
 

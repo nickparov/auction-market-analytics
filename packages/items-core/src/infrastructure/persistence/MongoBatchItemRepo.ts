@@ -1,4 +1,5 @@
 import { BatchItem } from '../../domain/BatchItem.js'
+import { getMongoSession } from '../database/mongoTransactionContext.js'
 import { BatchItemModel } from './models/BatchItemModel.js'
 import type { BatchItemRepo } from '../../application/ports/BatchItemRepo.js'
 
@@ -10,7 +11,7 @@ export class MongoBatchItemRepo implements BatchItemRepo {
         $inc: { occurrences: item.occurrences },
         $setOnInsert: { wasNew: item.wasNew },
       },
-      { upsert: true },
+      { upsert: true, session: getMongoSession() },
     )
   }
 
@@ -30,12 +31,14 @@ export class MongoBatchItemRepo implements BatchItemRepo {
           upsert: true,
         },
       })),
-      { ordered: false },
+      { ordered: false, session: getMongoSession() },
     )
   }
 
   async listByBatchId(batchId: string): Promise<BatchItem[]> {
-    const documents = await BatchItemModel.find({ batchId }).lean()
+    const documents = await BatchItemModel.find({ batchId })
+      .session(getMongoSession() ?? null)
+      .lean()
     return documents.map(
       (document) =>
         new BatchItem(document.batchId, document.itemId, document.occurrences, document.wasNew),
@@ -43,7 +46,10 @@ export class MongoBatchItemRepo implements BatchItemRepo {
   }
 
   async deleteByBatchId(batchId: string): Promise<number> {
-    const result = await BatchItemModel.deleteMany({ batchId })
+    const result = await BatchItemModel.deleteMany(
+      { batchId },
+      { session: getMongoSession() },
+    )
     return result.deletedCount
   }
 }

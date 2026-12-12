@@ -30,10 +30,14 @@ import { ListObservationsUseCase } from './application/useCases/listObservations
 import { GetRandomItemUseCase } from './application/useCases/getRandomItem/index.js'
 import { SearchItemsUseCase } from './application/useCases/searchItems/index.js'
 import { UploadBatchUseCase } from './application/useCases/uploadBatch/index.js'
-import { AccessTokenVerifier } from './infrastructure/auth/AccessTokenVerifier.js'
+import {
+  AccessTokenVerifier,
+  AuthCookieWriter,
+  AuthRefreshClient,
+  createRequireAuth,
+} from '@auction-market/auth-tools'
 import type { ItemsConfig } from './infrastructure/config/loadConfig.js'
 import { createApp } from './infrastructure/createApp.js'
-import { createRequireAuth } from './infrastructure/http/requireAuth.js'
 import { createRabbitPublisher } from './infrastructure/rabbit/createRabbitPublisher.js'
 import { AnalyticsReportStatusWatcher } from './infrastructure/sockets/AnalyticsReportStatusWatcher.js'
 import { BatchStatusWatcher } from './infrastructure/sockets/BatchStatusWatcher.js'
@@ -52,7 +56,16 @@ export async function composeItemsApp(config: ItemsConfig): Promise<ItemsApp> {
   mkdirSync(config.uploadDir, { recursive: true })
 
   const accessTokenVerifier = await AccessTokenVerifier.create(config.jwt)
-  const requireAuth = createRequireAuth(accessTokenVerifier)
+  const authRefreshClient = new AuthRefreshClient({
+    authBaseUrl: config.auth.baseUrl,
+    internalServiceSecret: config.auth.internalServiceSecret,
+  })
+  const authCookieWriter = new AuthCookieWriter(config.cookies)
+  const requireAuth = createRequireAuth({
+    verifier: accessTokenVerifier,
+    refreshClient: authRefreshClient,
+    cookieWriter: authCookieWriter,
+  })
   const jobQueue = await createRabbitPublisher(config.rabbitUrl)
 
   const catalogItemRepo = new CachingCatalogItemRepo(
@@ -117,7 +130,9 @@ export async function composeItemsApp(config: ItemsConfig): Promise<ItemsApp> {
   const httpServer = createServer(app)
   const io = createItemsSocketServer(httpServer, {
     socketPath: config.socketPath,
-    accessTokenVerifier,
+    verifier: accessTokenVerifier,
+    refreshClient: authRefreshClient,
+    cookieWriter: authCookieWriter,
   })
   const batchPublisher = new SocketBatchStatusPublisher(io)
   const analyticsPublisher = new SocketAnalyticsReportPublisher(io)
