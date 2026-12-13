@@ -4,17 +4,19 @@ WORKDIR /app
 COPY package.json ./
 COPY packages/items-core/package.json ./packages/items-core/
 COPY packages/auth-tools/package.json ./packages/auth-tools/
+COPY packages/metrics/package.json ./packages/metrics/
 COPY services/items/package.json ./services/items/
 
-RUN npm install -w @auction-market/items-core -w @auction-market/auth-tools -w items
+RUN npm install -w @auction-market/items-core -w @auction-market/auth-tools -w @auction-market/metrics -w items
 
 COPY packages/items-core ./packages/items-core
 COPY packages/auth-tools ./packages/auth-tools
+COPY packages/metrics ./packages/metrics
 COPY services/items ./services/items
 
-RUN npm run build -w @auction-market/items-core && npm run build -w @auction-market/auth-tools
+RUN npm run build -w @auction-market/items-core && npm run build -w @auction-market/auth-tools && npm run build -w @auction-market/metrics
 
 RUN mkdir -p /data/uploads
 EXPOSE 3001
 # Reinstall on boot so the persistent node_modules volume picks up new workspace packages.
-CMD ["sh", "-c", "npm install -w @auction-market/items-core -w @auction-market/auth-tools -w items && npm run build -w @auction-market/items-core && npm run build -w @auction-market/auth-tools && npx concurrently -k \"npm run dev -w @auction-market/items-core\" \"npm run dev -w @auction-market/auth-tools\" \"npm run dev -w items\""]
+CMD ["sh", "-c", "npm install -w @auction-market/items-core -w @auction-market/auth-tools -w @auction-market/metrics -w items && npm run build -w @auction-market/items-core && npm run build -w @auction-market/auth-tools && npm run build -w @auction-market/metrics && npx concurrently -k \"npm run dev -w @auction-market/items-core\" \"npm run dev -w @auction-market/auth-tools\" \"npm run dev -w @auction-market/metrics\" \"npm run dev -w items\""]

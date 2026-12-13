@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@auction-market/items-core": "*",
+    "@auction-market/metrics": "*",
     "amqplib": "^2.4.3",
     "dotenv": "^18.0.4",
     "mongoose": "^9.10.2",

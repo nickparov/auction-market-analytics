@@ -8,6 +8,7 @@ import {
   type BatchClaimRepo,
   type BatchProcessor,
 } from '@auction-market/items-core'
+import type { ServiceMetrics } from '@auction-market/metrics'
 
 export type QueueConsumerRuntime = {
   start: () => Promise<void>
@@ -22,6 +23,8 @@ type ConsumerDeps = {
   batchProcessor: BatchProcessor
   analyticsReportRepo: AnalyticsReportRepo
   analyticsReportProcessor: AnalyticsReportProcessor
+  metrics: ServiceMetrics
+  serviceName: string
 }
 
 // Competing consumers for batch process/delete and analytics generation.
@@ -39,6 +42,14 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
 
   const staleBefore = () => new Date(Date.now() - deps.leaseTtlMs)
 
+  function recordJob(queue: string, result: 'success' | 'failed' | 'skipped'): void {
+    deps.metrics.jobsProcessedTotal.inc({
+      queue,
+      result,
+      service: deps.serviceName,
+    })
+  }
+
   async function handleBatchProcess(message: ConsumeMessage): Promise<void> {
     // 1. Decode the job. The queue only carries a batchId — the batch row in Mongo is the source of truth.
     const payload = JSON.parse(message.content.toString()) as { batchId?: string }
@@ -46,6 +57,7 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
     if (!batchId) {
       // Malformed message: drop it so it cannot block the queue.
       channel.ack(message)
+      recordJob(QUEUE_BATCH_PROCESS, 'skipped')
       return
     }
 
@@ -61,6 +73,7 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
     if (!claimed) {
       // Already claimed, finished, or missing — ack so Rabbit does not redeliver forever.
       channel.ack(message)
+      recordJob(QUEUE_BATCH_PROCESS, 'skipped')
       return
     }
 
@@ -69,6 +82,7 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
 
     // 5. Ack only after success so a crash before this line leaves the message for another worker.
     channel.ack(message)
+    recordJob(QUEUE_BATCH_PROCESS, 'success')
   }
 
   async function handleBatchDelete(message: ConsumeMessage): Promise<void> {
@@ -78,6 +92,7 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
     if (!batchId) {
       // Malformed message: drop it so it cannot block the queue.
       channel.ack(message)
+      recordJob(QUEUE_BATCH_DELETE, 'skipped')
       return
     }
 
@@ -93,6 +108,7 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
     if (!claimed) {
       // Already claimed, finished, or missing — ack so Rabbit does not redeliver forever.
       channel.ack(message)
+      recordJob(QUEUE_BATCH_DELETE, 'skipped')
       return
     }
 
@@ -101,6 +117,7 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
 
     // 5. Ack only after success so a crash before this line leaves the message for another worker.
     channel.ack(message)
+    recordJob(QUEUE_BATCH_DELETE, 'success')
   }
 
   // Analytics reports use their own claim table; ack drops if already claimed/done.
@@ -109,6 +126,7 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
     const analyticsReportId = payload.analyticsReportId
     if (!analyticsReportId) {
       channel.ack(message)
+      recordJob(QUEUE_ANALYTICS_REPORT_GENERATE, 'skipped')
       return
     }
     const claimed = await deps.analyticsReportRepo.claimById(
@@ -118,10 +136,12 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
     )
     if (!claimed) {
       channel.ack(message)
+      recordJob(QUEUE_ANALYTICS_REPORT_GENERATE, 'skipped')
       return
     }
     await deps.analyticsReportProcessor.processReport(claimed.id)
     channel.ack(message)
+    recordJob(QUEUE_ANALYTICS_REPORT_GENERATE, 'success')
   }
 
   // Failures nack without requeue so a poison message does not loop forever.
@@ -135,6 +155,7 @@ export async function createQueueConsumers(deps: ConsumerDeps): Promise<QueueCon
       }
       void handler(message).catch((error) => {
         console.error(`[queue ${queue}] handler failed`, error)
+        recordJob(queue, 'failed')
         channel.nack(message, false, false)
       })
     })

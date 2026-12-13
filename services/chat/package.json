@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@auction-market/auth-tools": "*",
+    "@auction-market/metrics": "*",
     "dotenv": "^18.0.4",
     "mongoose": "^9.10.2",
     "socket.io": "^4.8.1"

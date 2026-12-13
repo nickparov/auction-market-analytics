@@ -1,5 +1,6 @@
 const DEFAULT_DB = 'items'
 const DEFAULT_LEASE_TTL_MS = 15 * 60 * 1000
+const DEFAULT_METRICS_PORT = 9100
 
 export type ItemsWorkerConfig = {
   mongoUrl: string
@@ -8,6 +9,7 @@ export type ItemsWorkerConfig = {
   redisUrl: string
   leaseTtlMs: number
   workerId: string
+  metricsPort: number
 }
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): ItemsWorkerConfig {
@@ -31,5 +33,6 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): ItemsWor
     redisUrl,
     leaseTtlMs: Number(env.WORKER_LEASE_TTL_MS ?? DEFAULT_LEASE_TTL_MS),
     workerId: env.WORKER_ID ?? `items-worker-${process.pid}`,
+    metricsPort: Number(env.METRICS_PORT ?? DEFAULT_METRICS_PORT),
   }
 }

@@ -34,8 +34,8 @@ services:
 
   auth:
     build:
-      context: ./services/auth
-      dockerfile: Dockerfile.dev
+      context: .
+      dockerfile: services/auth/Dockerfile.dev
     environment:
       PORT: 3002
       MONGO_URL: mongodb://mongo:27017/?replicaSet=rs0
@@ -52,8 +52,9 @@ services:
       TRUST_PROXY: 'true'
       INTERNAL_SERVICE_SECRET: dev-internal-service-secret
     volumes:
-      - ./services/auth:/app
-      - auth_node_modules:/app/node_modules
+      - ./packages/metrics:/app/packages/metrics
+      - ./services/auth:/app/services/auth
+      - auth_workspace_node_modules:/app/node_modules
       - ./keys/jwt_private.pem:/run/secrets/jwt_private.pem:ro
       - ./keys/jwt_public.pem:/run/secrets/jwt_public.pem:ro
     depends_on:
@@ -61,7 +62,9 @@ services:
         condition: service_healthy
 
   rabbitmq:
-    image: rabbitmq:3.13-management-alpine
+    build:
+      context: ./infra/rabbitmq
+      dockerfile: Dockerfile
     ports:
       - '5672:5672'
       - '15672:15672'
@@ -109,6 +112,7 @@ services:
     volumes:
       - ./packages/items-core:/app/packages/items-core
       - ./packages/auth-tools:/app/packages/auth-tools
+      - ./packages/metrics:/app/packages/metrics
       - ./services/items:/app/services/items
       - items_workspace_node_modules:/app/node_modules
       - ./keys/jwt_public.pem:/run/secrets/jwt_public.pem:ro
@@ -135,8 +139,10 @@ services:
       WORKER_LEASE_TTL_MS: 900000
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       REDIS_URL: redis://redis:6379
+      METRICS_PORT: 9100
     volumes:
       - ./packages/items-core:/app/packages/items-core
+      - ./packages/metrics:/app/packages/metrics
       - ./services/items-worker:/app/services/items-worker
       - items_worker_node_modules:/app/node_modules
       - items_uploads:/data/uploads
@@ -172,6 +178,7 @@ services:
       TRUST_PROXY: 'true'
     volumes:
       - ./packages/auth-tools:/app/packages/auth-tools
+      - ./packages/metrics:/app/packages/metrics
       - ./services/chat:/app/services/chat
       - chat_workspace_node_modules:/app/node_modules
       - ./keys/jwt_public.pem:/run/secrets/jwt_public.pem:ro
@@ -207,11 +214,67 @@ services:
       - chat
       - ui
 
+  mongodb-exporter:
+    image: percona/mongodb_exporter:0.40
+    command:
+      - '--mongodb.uri=mongodb://mongo:27017/?replicaSet=rs0'
+      - '--collect-all'
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.66.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    ports:
+      - '9090:9090'
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    depends_on:
+      - auth
+      - items
+      - chat
+      - items-worker
+      - mongodb-exporter
+      - redis-exporter
+      - rabbitmq
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    ports:
+      - '3003:3000'
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
 volumes:
   mongo_data:
   items_uploads:
-  auth_node_modules:
+  auth_workspace_node_modules:
   items_workspace_node_modules:
   items_worker_node_modules:
   chat_workspace_node_modules:
   ui_node_modules:
+  prometheus_data:
+  grafana_data:

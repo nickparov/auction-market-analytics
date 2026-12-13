@@ -17,8 +17,14 @@ import {
   RedisCatalogItemCache,
   RedisObservationListCache,
 } from '@auction-market/items-core'
+import {
+  createMetricsServer,
+  createServiceMetrics,
+} from '@auction-market/metrics'
 import type { ItemsWorkerConfig } from './infrastructure/config/loadWorkerConfig.js'
 import { createQueueConsumers } from './infrastructure/rabbit/createQueueConsumers.js'
+
+const SERVICE_NAME = 'items-worker'
 
 export type ItemsWorker = {
   start: () => Promise<void>
@@ -29,6 +35,9 @@ export type ItemsWorker = {
 export async function composeItemsWorker(config: ItemsWorkerConfig): Promise<ItemsWorker> {
   await connectMongo(config.mongoUrl, config.mongoDbName)
   const redis = await connectRedis(config.redisUrl)
+
+  const metrics = createServiceMetrics(SERVICE_NAME)
+  const metricsServer = createMetricsServer(metrics, config.metricsPort)
 
   const catalogItemCache = new RedisCatalogItemCache(redis)
   const catalogItemRepo = new CachingCatalogItemRepo(
@@ -72,12 +81,19 @@ export async function composeItemsWorker(config: ItemsWorkerConfig): Promise<Ite
     batchProcessor,
     analyticsReportRepo,
     analyticsReportProcessor,
+    metrics,
+    serviceName: SERVICE_NAME,
   })
 
   return {
-    start: () => consumers.start(),
+    start: async () => {
+      await metricsServer.start()
+      console.log(`Items worker metrics on :${config.metricsPort}/metrics`)
+      await consumers.start()
+    },
     stop: async () => {
       await consumers.stop()
+      await metricsServer.stop()
       await redis.quit()
     },
   }

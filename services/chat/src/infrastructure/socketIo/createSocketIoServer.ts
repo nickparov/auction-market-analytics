@@ -9,6 +9,12 @@ import {
   type AuthCookieWriter,
   type AuthRefreshClient,
 } from '@auction-market/auth-tools'
+import {
+  createPlainHttpMetrics,
+  createServiceMetrics,
+} from '@auction-market/metrics'
+
+const SERVICE_NAME = 'chat'
 
 export type SocketIoServerBundle = {
   httpServer: ReturnType<typeof createServer>
@@ -29,9 +35,19 @@ export type SocketIoServerDependencies = {
 export function createSocketIoServer(
   dependencies: SocketIoServerDependencies,
 ): SocketIoServerBundle {
-  const httpServer = createServer((_request, response) => {
-    response.writeHead(200, { 'Content-Type': 'application/json' })
-    response.end(JSON.stringify({ status: 'ok' }))
+  const metrics = createServiceMetrics(SERVICE_NAME)
+  const httpMetrics = createPlainHttpMetrics(metrics, SERVICE_NAME)
+
+  const httpServer = createServer((request, response) => {
+    void httpMetrics.tryHandleMetrics(request, response).then((handled) => {
+      if (handled) {
+        return
+      }
+      const startedAtNs = process.hrtime.bigint()
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ status: 'ok' }))
+      httpMetrics.observeRequest(request, response, 200, startedAtNs)
+    })
   })
 
   const io = new Server(httpServer, {

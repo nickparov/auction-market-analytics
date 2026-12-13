@@ -1,7 +1,17 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY . .
+
+COPY package.json ./
+COPY packages/metrics/package.json ./packages/metrics/
+COPY services/auth/package.json ./services/auth/
+
+RUN npm install -w @auction-market/metrics -w auth
+
+COPY packages/metrics ./packages/metrics
+COPY services/auth ./services/auth
+
+RUN npm run build -w @auction-market/metrics
+
 EXPOSE 3002
-CMD ["npm", "run", "dev"]
+# Reinstall on boot so the persistent node_modules volume picks up new workspace packages.
+CMD ["sh", "-c", "npm install -w @auction-market/metrics -w auth && npm run build -w @auction-market/metrics && npx concurrently -k \"npm run dev -w @auction-market/metrics\" \"npm run dev -w auth\""]

@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": [
     "packages/*",
+    "services/auth",
     "services/items",
     "services/items-worker",
     "services/chat"

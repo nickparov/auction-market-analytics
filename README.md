@@ -29,10 +29,12 @@ Upload auction dump JSON, build a searchable catalog, chart price observations o
 | **mongo** | Replica-set MongoDB (separate DBs per service) |
 | **redis** | Observation / catalog / analytics response cache |
 | **rabbitmq** | Work queues for batch process & delete |
+| **prometheus** | Scrapes app `/metrics` + Mongo/Redis/Rabbit exporters (dev) |
+| **grafana** | Provisioned dashboards over Prometheus (dev, host `:3003`) |
 
-Shared library: [`packages/items-core`](packages/items-core) — domain, ports, Mongo/Redis adapters, and batch processing used by **items** and **items-worker**.
+Shared libraries: [`packages/items-core`](packages/items-core) (domain + persistence used by **items** / **items-worker**); [`packages/metrics`](packages/metrics) (Prometheus client helpers for all Node services).
 
-Runtime topology: [docs/mermaid-diagramms/main-services.md](docs/mermaid-diagramms/main-services.md)
+Runtime topology: [docs/mermaid-diagramms/main-services.md](docs/mermaid-diagramms/main-services.md) · Observability: [docs/mermaid-diagramms/observability.md](docs/mermaid-diagramms/observability.md)
 
 ### Batch pipeline
 
@@ -51,7 +53,11 @@ services/items          Items API
 services/items-worker   Batch worker
 services/chat           Chat service
 packages/items-core     Shared items domain + persistence + cache
+packages/metrics        Shared Prometheus metrics helpers
 infra/nginx             Nginx configs
+infra/prometheus        Prometheus scrape config
+infra/grafana           Grafana provisioning + dashboards
+infra/rabbitmq          RabbitMQ image with prometheus plugin
 docs/                   Diagrams + screenshots
 keys/                   JWT PEMs (gitignored; see below)
 ```
@@ -85,6 +91,15 @@ npm run docker:prod
 ```
 
 Open [http://localhost](http://localhost).
+
+### Observability (dev)
+
+With `npm run docker:dev`:
+
+- Grafana: [http://localhost:3003](http://localhost:3003) (local defaults `admin` / `admin`; anonymous Viewer enabled)
+- Prometheus: [http://localhost:9090](http://localhost:9090)
+
+Scrape topology and metric inventory: [observability.md](docs/mermaid-diagramms/observability.md).
 
 Stop:
 
@@ -154,6 +169,7 @@ MIT — see [LICENSE](LICENSE). Third-party npm dependencies retain their own li
 ## Diagrams
 
 - [Main services](docs/mermaid-diagramms/main-services.md)
+- [Observability (Prometheus + Grafana)](docs/mermaid-diagramms/observability.md)
 - [Auth flow](docs/mermaid-diagramms/auth-flow.md)
 - [Process batch](docs/mermaid-diagramms/process-batch.md)
 - [Delete batch](docs/mermaid-diagramms/delete-batch.md)

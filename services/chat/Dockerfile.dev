@@ -3,15 +3,17 @@ WORKDIR /app
 
 COPY package.json ./
 COPY packages/auth-tools/package.json ./packages/auth-tools/
+COPY packages/metrics/package.json ./packages/metrics/
 COPY services/chat/package.json ./services/chat/
 
-RUN npm install -w @auction-market/auth-tools -w chat
+RUN npm install -w @auction-market/auth-tools -w @auction-market/metrics -w chat
 
 COPY packages/auth-tools ./packages/auth-tools
+COPY packages/metrics ./packages/metrics
 COPY services/chat ./services/chat
 
-RUN npm run build -w @auction-market/auth-tools
+RUN npm run build -w @auction-market/auth-tools && npm run build -w @auction-market/metrics
 
 EXPOSE 3000
 # Reinstall on boot so the persistent node_modules volume picks up new workspace packages.
-CMD ["sh", "-c", "npm install -w @auction-market/auth-tools -w chat && npm run build -w @auction-market/auth-tools && npx concurrently -k \"npm run dev -w @auction-market/auth-tools\" \"npm run dev -w chat\""]
+CMD ["sh", "-c", "npm install -w @auction-market/auth-tools -w @auction-market/metrics -w chat && npm run build -w @auction-market/auth-tools && npm run build -w @auction-market/metrics && npx concurrently -k \"npm run dev -w @auction-market/auth-tools\" \"npm run dev -w @auction-market/metrics\" \"npm run dev -w chat\""]

@@ -3,14 +3,17 @@ WORKDIR /app
 
 COPY package.json ./
 COPY packages/items-core/package.json ./packages/items-core/
+COPY packages/metrics/package.json ./packages/metrics/
 COPY services/items-worker/package.json ./services/items-worker/
 
-RUN npm install -w @auction-market/items-core -w items-worker
+RUN npm install -w @auction-market/items-core -w @auction-market/metrics -w items-worker
 
 COPY packages/items-core ./packages/items-core
+COPY packages/metrics ./packages/metrics
 COPY services/items-worker ./services/items-worker
 
-RUN npm run build -w @auction-market/items-core
+RUN npm run build -w @auction-market/items-core && npm run build -w @auction-market/metrics
 
 RUN mkdir -p /data/uploads
-CMD ["sh", "-c", "npm run build -w @auction-market/items-core && npx concurrently -k \"npm run dev -w @auction-market/items-core\" \"npm run dev -w items-worker\""]
+# No boot-time npm install: two replicas share items_worker_node_modules and race on rename.
+CMD ["sh", "-c", "npm run build -w @auction-market/items-core && npm run build -w @auction-market/metrics && npx concurrently -k \"npm run dev -w @auction-market/items-core\" \"npm run dev -w @auction-market/metrics\" \"npm run dev -w items-worker\""]
